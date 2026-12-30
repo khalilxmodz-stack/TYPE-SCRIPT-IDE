@@ -49,6 +49,11 @@ const sidebar = document.querySelector("#sidebar");
 const explorerBackdrop = document.querySelector("#explorer-backdrop");
 const settingsOverlay = document.querySelector("#settings-overlay");
 const entryMenuOverlay = document.querySelector("#entry-menu-overlay");
+const outputPanel = document.querySelector("#output-panel");
+const outputContent = document.querySelector("#output-content");
+const outputStatus = document.querySelector("#output-status");
+const runButton = document.querySelector("#run-button");
+const stopButton = document.querySelector("#stop-button");
 
 const themeCompartment = new Compartment();
 const fontCompartment = new Compartment();
@@ -64,6 +69,11 @@ let currentMenuPath = "";
 let currentMenuIsDirectory = false;
 let isSwitchingTab = false;
 let toastTimer;
+let executionWorker = null;
+let executionTimeout = null;
+let outputLineCount = 0;
+const RUN_TIMEOUT_MS = 12000;
+const MAX_OUTPUT_LINES = 500;
 
 const defaultSettings = {
   theme: "midnight",
@@ -375,6 +385,7 @@ function renderTabs() {
     wrapper.append(openButton, closeButton);
     tabsElement.append(wrapper);
   }
+  syncRunAvailability();
 }
 
 function setExplorerOpen(open) {
@@ -774,6 +785,186 @@ function deleteCurrentEntry() {
   showToast("Item deleted.");
 }
 
+
+function openOutputPanel() {
+  outputPanel.hidden = false;
+  outputPanel.scrollIntoView?.({ block: "nearest" });
+}
+
+function clearOutput() {
+  outputLineCount = 0;
+  outputContent.replaceChildren();
+  const empty = document.createElement("div");
+  empty.className = "output-empty";
+  empty.textContent = "Output cleared.";
+  outputContent.append(empty);
+}
+
+function appendOutput(level, message) {
+  if (outputLineCount >= MAX_OUTPUT_LINES) {
+    if (outputLineCount === MAX_OUTPUT_LINES) {
+      const limit = document.createElement("div");
+      limit.className = "output-line output-warning";
+      limit.textContent = "Output limit reached. Further messages were omitted.";
+      outputContent.append(limit);
+      outputLineCount += 1;
+    }
+    return;
+  }
+
+  const empty = outputContent.querySelector(".output-empty");
+  if (empty) empty.remove();
+
+  const line = document.createElement("div");
+  line.className = "output-line output-" + level;
+  line.textContent = String(message).slice(0, 6000);
+  outputContent.append(line);
+  outputLineCount += 1;
+  outputContent.scrollTop = outputContent.scrollHeight;
+}
+
+function setOutputStatus(status) {
+  outputStatus.textContent = status;
+}
+
+function syncRunAvailability() {
+  const tab = activeTab();
+  const supported = tab && /\.(ts|js|mts|cts)$/i.test(tab.path);
+  runButton.disabled = !supported || executionWorker !== null;
+  stopButton.hidden = executionWorker === null;
+  stopButton.disabled = executionWorker === null;
+}
+
+function finishExecution(exitCode, stateText, message = "") {
+  if (executionTimeout !== null) {
+    clearTimeout(executionTimeout);
+    executionTimeout = null;
+  }
+
+  if (executionWorker) {
+    executionWorker.terminate();
+    executionWorker = null;
+  }
+
+  runButton.disabled = !activeTab() || !/\.(ts|js|mts|cts)$/i.test(activePath || "");
+  stopButton.hidden = true;
+  stopButton.disabled = true;
+  setOutputStatus(stateText);
+
+  if (message) appendOutput(exitCode === 0 ? "success" : "error", message);
+  if (exitCode !== null) {
+    appendOutput("system", "Process finished with exit code " + exitCode);
+  }
+
+  syncRunAvailability();
+}
+
+function stopExecution() {
+  if (!executionWorker) return;
+  finishExecution(130, "Stopped", "Execution stopped by user.");
+}
+
+function runActiveFile() {
+  const tab = activeTab();
+  if (!tab || !editorView) {
+    showToast("Open a TypeScript or JavaScript file first.");
+    return;
+  }
+
+  if (!/\.(ts|js|mts|cts)$/i.test(tab.path)) {
+    showToast("Run supports .ts, .js, .mts, and .cts files.");
+    return;
+  }
+
+  if (executionWorker) {
+    showToast("A program is already running.");
+    return;
+  }
+
+  const source = editorView.state.doc.toString();
+  if (source.length > 256 * 1024) {
+    showToast("The current file is larger than the 256 KB run limit.");
+    return;
+  }
+
+  tab.content = source;
+  openOutputPanel();
+  outputContent.replaceChildren();
+  outputLineCount = 0;
+  appendOutput("system", "Starting " + tab.path);
+  setOutputStatus("Starting...");
+  runButton.disabled = true;
+  stopButton.hidden = false;
+  stopButton.disabled = false;
+
+  try {
+    executionWorker = new Worker(
+      new URL("./runner.worker.js", import.meta.url),
+      { type: "module" }
+    );
+  } catch (error) {
+    executionWorker = null;
+    syncRunAvailability();
+    setOutputStatus("Failed");
+    appendOutput("error", "Unable to start the TypeScript runtime: " + (error?.message || error));
+    return;
+  }
+
+  const worker = executionWorker;
+  worker.onmessage = (event) => {
+    const data = event.data || {};
+
+    if (data.type === "status") {
+      setOutputStatus(data.text || "Running");
+      return;
+    }
+
+    if (data.type === "clear") {
+      clearOutput();
+      return;
+    }
+
+    if (data.type === "output" || data.type === "diagnostic") {
+      appendOutput(data.level || "log", data.text || "");
+      return;
+    }
+
+    if (data.type === "done") {
+      finishExecution(
+        Number.isInteger(data.exitCode) ? data.exitCode : 1,
+        data.exitCode === 0 ? "Completed" : "Failed",
+        data.durationMs !== undefined
+          ? "Execution time: " + data.durationMs + " ms"
+          : ""
+      );
+    }
+  };
+
+  worker.onerror = (event) => {
+    event.preventDefault?.();
+    finishExecution(1, "Runtime error", event.message || "An unexpected worker error occurred.");
+  };
+
+  executionTimeout = setTimeout(() => {
+    finishExecution(
+      124,
+      "Timed out",
+      "Execution exceeded the 12-second limit. The worker was terminated."
+    );
+  }, RUN_TIMEOUT_MS);
+
+  try {
+    worker.postMessage({
+      type: "run",
+      fileName: tab.path,
+      source
+    });
+    setOutputStatus("Compiling...");
+  } catch (error) {
+    finishExecution(1, "Failed", error?.message || "Unable to send source code to the runtime.");
+  }
+}
+
 function openSettings() {
   document.querySelector("#theme-select").value = settings.theme;
   document.querySelector("#font-select").value = settings.font;
@@ -1083,8 +1274,11 @@ entryMenuOverlay.addEventListener("click", (event) => {
   if (event.target === entryMenuOverlay) closeEntryMenu();
 });
 
-document.querySelector("#run-button").addEventListener("click", () => {
-  showToast("Code execution is planned for a future version.");
+runButton.addEventListener("click", runActiveFile);
+stopButton.addEventListener("click", stopExecution);
+document.querySelector("#clear-output-button").addEventListener("click", clearOutput);
+document.querySelector("#hide-output-button").addEventListener("click", () => {
+  outputPanel.hidden = true;
 });
 
 window.addEventListener("resize", () => {
@@ -1105,6 +1299,11 @@ window.addEventListener("keydown", (event) => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "w" && activePath) {
     event.preventDefault();
     closeTab(activePath);
+  }
+
+  if (event.key === "F5") {
+    event.preventDefault();
+    runActiveFile();
   }
 
   if (event.key === "Escape") {

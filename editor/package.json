@@ -1,7 +1,7 @@
 {
   "name": "ts-studio-editor",
   "private": true,
-  "version": "0.2.1",
+  "version": "0.3.0",
   "type": "module",
   "scripts": {
     "build": "vite build"
@@ -20,7 +20,8 @@
     "@fontsource/jetbrains-mono": "^5.2.6",
     "@fontsource/roboto-mono": "^5.2.6",
     "@fontsource/source-code-pro": "^5.2.6",
-    "@fontsource/space-mono": "^5.2.6"
+    "@fontsource/space-mono": "^5.2.6",
+    "typescript": "npm:@typescript/typescript6@^6.0.3"
   },
   "devDependencies": {
     "vite": "^6.1.0"

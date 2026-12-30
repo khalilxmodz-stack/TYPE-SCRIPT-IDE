@@ -4,7 +4,7 @@
 
 TS Studio is a lightweight Android IDE focused on TypeScript development. The application UI and all in-app messages are English.
 
-## Current release: 0.2.1
+## Current release: 0.3.0
 
 ### Editor
 
@@ -37,15 +37,27 @@ TS Studio is a lightweight Android IDE focused on TypeScript development. The ap
 - Universal APK
 - GitHub Actions workflow for debug builds
 
+### In-app code execution (0.3.0)
+
+- Bundled TypeScript 6 compiler API
+- Run the active `.ts`, `.js`, `.mts`, or `.cts` file inside the app
+- Isolated Web Worker execution, separate from the editor UI and Android bridge
+- Output panel for console.log, info, warn, error, table, timers, and assertions
+- Stop button and a 12-second execution timeout
+- Syntax/transpile diagnostics before execution
+
+The initial runtime is a single-file JavaScript execution environment hosted by the Android WebView. It does not provide Node.js APIs such as `fs`, `process`, or `http`; npm packages and static module imports/exports are not supported in this milestone. Full semantic TypeScript type-checking and multi-file project execution are planned for later releases.
+
 ## Planned
 
-- TypeScript diagnostics and project-aware language services
-- JavaScript/TypeScript execution runtime
-- Integrated interactive terminal
+- Full TypeScript semantic type-checking
+- Multi-file module loading and project execution
+- Node.js-compatible APIs and npm package support
+- Integrated interactive terminal and stdin
 - npm package and project configuration support
 - Shared-folder import/export
 
-Code execution is not available yet. The runtime will be designed and tested in a later milestone.
+The first in-app runtime is available in version 0.3.0. Node.js compatibility remains a future milestone.
 
 ## Tech stack
 

@@ -22,7 +22,8 @@
           <button id="new-folder-button" class="icon-button" aria-label="New folder" title="New folder">▣<span class="button-label"> Folder</span></button>
           <button id="settings-button" class="icon-button settings-button" aria-label="Editor settings" title="Editor settings">Aa</button>
           <button id="save-button" class="icon-button save-button" aria-label="Save file" title="Save file">Save</button>
-          <button id="run-button" class="run-button" disabled title="Code execution will be added in a future version">▶<span class="button-label"> Run</span></button>
+          <button id="run-button" class="run-button" disabled title="Run current TypeScript or JavaScript file">▶<span class="button-label"> Run</span></button>
+          <button id="stop-button" class="stop-button" hidden title="Stop running code">■<span class="button-label"> Stop</span></button>
         </div>
       </header>
 
@@ -64,12 +65,27 @@
             <span>UTF-8</span>
             <span>Spaces: 2</span>
           </div>
+          <section id="output-panel" class="output-panel" hidden aria-label="Program output">
+            <div class="output-header">
+              <div class="output-heading">
+                <span class="output-title">OUTPUT</span>
+                <span id="output-status" class="output-status">Ready</span>
+              </div>
+              <div class="output-actions">
+                <button id="clear-output-button" class="output-action">Clear</button>
+                <button id="hide-output-button" class="output-close" aria-label="Hide output" title="Hide output">×</button>
+              </div>
+            </div>
+            <div id="output-content" class="output-content" role="log" aria-live="polite">
+              <div class="output-empty">Run a TypeScript or JavaScript file to see its output.</div>
+            </div>
+          </section>
         </section>
       </main>
 
       <footer class="statusbar">
         <span><i class="status-dot"></i> <span id="status-message">Ready</span></span>
-        <span>TS Studio 0.2.1</span>
+        <span>TS Studio 0.3.0</span>
       </footer>
 
       <div id="toast" class="toast" role="status" aria-live="polite"></div>

@@ -59,6 +59,15 @@ jobs:
             throw new Error("Bundled stylesheet is incomplete.");
           }
           console.log("Verified bundled stylesheet:", cssPath, css.length, "bytes");
+          const workerName = fs.readdirSync(path.join(assetRoot, "assets"))
+            .find((name) => name.startsWith("runner.worker-") && name.endsWith(".js"));
+          if (!workerName) throw new Error("The TypeScript execution worker was not bundled.");
+          const workerPath = path.join(assetRoot, "assets", workerName);
+          const workerCode = fs.readFileSync(workerPath, "utf8");
+          if (!workerCode.includes("transpileModule")) {
+            throw new Error("The TypeScript compiler is missing from the execution worker.");
+          }
+          console.log("Verified TypeScript runtime worker:", workerName, workerCode.length, "bytes");
           NODE
 
       - name: Set up JDK 17
