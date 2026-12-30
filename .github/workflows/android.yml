@@ -40,7 +40,7 @@ jobs:
           const htmlPath = "../app/src/main/assets/editor/index.html";
           const assetRoot = path.resolve("../app/src/main/assets/editor");
           const html = fs.readFileSync(htmlPath, "utf8");
-          const stylesheetTag = [...html.matchAll(/<link\\b[^>]*>/gi)]
+          const stylesheetTag = [...html.matchAll(/<link[^>]*>/gi)]
             .map(([tag]) => tag)
             .find((tag) => /rel="stylesheet"/i.test(tag));
           if (!stylesheetTag) throw new Error("Vite did not emit a stylesheet link.");
