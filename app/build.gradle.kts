@@ -21,7 +21,7 @@ android {
 
         externalNativeBuild {
             cmake {
-                cppFlags += listOf("-std=c++17", "-fexceptions")
+                cppFlags += listOf("-std=c++20", "-fexceptions")
                 arguments += listOf("-DANDROID_STL=c++_shared")
             }
         }
