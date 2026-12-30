@@ -917,7 +917,7 @@ function completionSource(context) {
   } else if (/\bArray\.$/.test(before)) {
     options = arrayMembers;
   } else {
-    options = [...keywordCompletions, ...globalCompletions, ...typeCompletions, ...snippets];
+    options = [...snippets, ...keywordCompletions, ...globalCompletions, ...typeCompletions];
 
     const source = context.state.doc.toString();
     const localIdentifiers = new Map();
