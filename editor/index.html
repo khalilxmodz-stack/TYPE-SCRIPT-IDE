@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="theme-color" content="#111318" />
+    <title>TS Studio</title>
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark">TS</div>
+          <div class="brand-copy">
+            <strong>TS Studio</strong>
+            <span>TypeScript IDE</span>
+          </div>
+        </div>
+        <div class="toolbar">
+          <button id="new-file-button" class="icon-button" aria-label="New file" title="New file">＋</button>
+          <button id="save-button" class="icon-button" aria-label="Save file" title="Save file">Save</button>
+          <button id="run-button" class="run-button" disabled title="Code execution will be added in a future version">▶ Run</button>
+          <button id="menu-button" class="icon-button menu-button" aria-label="Toggle file explorer" title="Toggle file explorer">☰</button>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <aside id="sidebar" class="sidebar">
+          <div class="sidebar-heading">
+            <span>EXPLORER</span>
+            <button id="refresh-files-button" class="subtle-button" title="Refresh files">↻</button>
+          </div>
+          <div class="project-label"><span class="folder-icon">▾</span> MY PROJECT</div>
+          <div id="file-list" class="file-list"></div>
+          <div class="sidebar-footer">Stored on this device</div>
+        </aside>
+
+        <section class="editor-pane">
+          <div id="tabs" class="tabs" role="tablist" aria-label="Open files"></div>
+          <div class="editor-heading">
+            <span id="current-file-label">main.ts</span>
+            <span class="language-label">TypeScript</span>
+          </div>
+          <div id="editor" class="editor-host"></div>
+          <div class="editor-footer">
+            <span id="save-status">Ready</span>
+            <span>UTF-8</span>
+            <span>Spaces: 2</span>
+          </div>
+        </section>
+      </main>
+
+      <footer class="statusbar">
+        <span><i class="status-dot"></i> Local workspace</span>
+        <span>TS Studio 0.1.0</span>
+      </footer>
+      <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    </div>
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>
