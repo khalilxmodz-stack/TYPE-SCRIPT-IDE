@@ -2,25 +2,48 @@
 
 **A free, open-source TypeScript IDE for Android. No ads.**
 
-TS Studio is a lightweight Android code editor focused on TypeScript development. The application UI and all in-app messages are English.
+TS Studio is a lightweight Android IDE focused on TypeScript development. The application UI and all in-app messages are English.
 
-## Project status
+## Current release: 0.2.0
 
-This repository contains the first development milestone:
+### Editor
 
-- [x] Android application foundation (Kotlin)
-- [x] Bundled, offline CodeMirror 6 editor
-- [x] TypeScript-aware syntax highlighting
-- [x] Basic editor autocompletion
-- [x] File explorer backed by app-private storage
-- [x] Multiple editor tabs
-- [x] Create, open, edit, and save files
-- [x] GitHub Actions debug APK build
-- [x] ARM 32-bit (`armeabi-v7a`) and ARM 64-bit (`arm64-v8a`) APK outputs
-- [ ] TypeScript diagnostics and project-aware language services
-- [ ] JavaScript/TypeScript execution runtime
-- [ ] Integrated interactive terminal
-- [ ] npm package and project configuration support
+- CodeMirror 6 editor with TypeScript-aware syntax highlighting
+- Expanded completion suggestions for TypeScript, JavaScript, built-ins, utility types, local declarations, and common snippets
+- Context-aware member suggestions for \`console.\`, \`Math.\`, \`Array.\`, \`Promise.\`, and \`JSON.\`
+- Bracket matching, automatic bracket closing, code folding, indentation, undo, and redo
+- Eight editor themes: Midnight, One Dark, Dracula, Nord, Monokai, GitHub Light, Solarized Light, and Tokyo Night
+- Bundled editor fonts: JetBrains Mono, Fira Code, IBM Plex Mono, Roboto Mono, Source Code Pro, Inconsolata, Space Mono, and System Monospace
+- Adjustable font size and word wrapping
+- Settings are saved locally on the device
+
+### Project Explorer
+
+- Nested folder tree backed by real directories in the Android app workspace
+- Create files and folders
+- Expand and collapse folders
+- Rename or move files and folders
+- Delete files and folders
+- Multiple editor tabs with individual close buttons
+- Unsaved-change confirmation before closing a tab
+- Mobile explorer drawer optimized for narrow screens
+- Files remain in the app-private workspace and are not uploaded
+
+### Android builds
+
+- Kotlin Android host
+- Bundled offline editor assets and fonts
+- ARM 32-bit (\`armeabi-v7a\`) and ARM 64-bit (\`arm64-v8a\`) APK outputs
+- Universal APK
+- GitHub Actions workflow for debug builds
+
+## Planned
+
+- TypeScript diagnostics and project-aware language services
+- JavaScript/TypeScript execution runtime
+- Integrated interactive terminal
+- npm package and project configuration support
+- Shared-folder import/export
 
 Code execution is not available yet. The runtime will be designed and tested in a later milestone.
 
@@ -32,7 +55,7 @@ Code execution is not available yet. The runtime will be designed and tested in 
 - **Android build:** Gradle + Android Gradle Plugin
 - **CI:** GitHub Actions
 
-The editor assets are bundled into the APK. The application does not need a network connection to load the editor and does not include advertising or analytics SDKs.
+The editor assets and fonts are bundled into the APK. The editor does not need a network connection to load and the project does not include advertising or analytics SDKs.
 
 ## Build locally
 
@@ -43,39 +66,29 @@ Requirements:
 - Gradle 8.9
 - Node.js 20 or newer
 
-Build the editor assets first:
+Build the editor assets:
 
-```bash
+\`\`\`bash
 cd editor
 npm install
 npm run build
 cd ..
-```
+\`\`\`
 
-Then build the Android application from the repository root:
+Build the Android application:
 
-```bash
+\`\`\`bash
 gradle assembleDebug
-```
+\`\`\`
 
-APK files are generated in:
-
-```text
-app/build/outputs/apk/debug/
-```
-
-The ABI split outputs include `armeabi-v7a` for 32-bit ARM devices and `arm64-v8a` for 64-bit ARM devices. A universal APK is also generated.
+APK files are generated in \`app/build/outputs/apk/debug/\`.
 
 ## GitHub Actions
 
-The **Android APK** workflow runs on pushes to `main`, pull requests, and manual dispatches. It builds the web editor, assembles the Android APKs, and uploads them as a workflow artifact.
+The **Android APK** workflow runs on pushes to \`main\`, pull requests, and manual dispatches. It builds the editor, assembles Android APKs, and uploads them as a workflow artifact.
 
 Open the repository's **Actions** tab, select **Android APK**, and download the artifact from a successful run.
 
-## Workspace and privacy
-
-Project files are currently stored in the application's private workspace. They are not uploaded to a server. A future milestone will add a user-selected shared-folder workflow.
-
 ## License
 
-This project is licensed under the MIT License. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).
