@@ -4,7 +4,7 @@
 
 TS Studio is a lightweight Android IDE focused on TypeScript development. The application UI and all in-app messages are English.
 
-## Current release: 0.3.0
+## Current release: 0.4.0
 
 ### Editor
 
@@ -37,24 +37,35 @@ TS Studio is a lightweight Android IDE focused on TypeScript development. The ap
 - Universal APK
 - GitHub Actions workflow for debug builds
 
-### In-app code execution (0.3.0)
+### Embedded Node.js runtime (0.4.0)
 
-- Bundled TypeScript 6 compiler API
-- Run the active `.ts` or `.js` file inside the app
-- Isolated Web Worker execution, separate from the editor UI and Android bridge
-- Output panel for console.log, info, warn, error, table, timers, and assertions
-- Stop button and a 12-second execution timeout
-- Syntax/transpile diagnostics before execution
+- Native Node.js 24 runtime (`libnode.so`) embedded in the APK
+- Dedicated Android native thread with a local command/event bridge
+- Node worker thread for each project entry and npm task
+- Node core APIs: `fs`, `path`, `http`, `https`, `crypto`, `process`, `Buffer`, timers and streams
+- CommonJS, ES modules and built-in TypeScript type stripping for `.ts`, `.cts` and `.mts`
+- Bundled npm 11 CLI with `install`, `uninstall` and `list`
+- npm install lifecycle scripts disabled by default for Android compatibility
+- Live console and npm output in the IDE Output panel
+- Separate 32-bit ARMv7 and 64-bit ARM64 native binaries
 
-The bundled compiler uses the TypeScript 6 compatibility API. The initial runtime is a single-file JavaScript execution environment hosted by the Android WebView. It does not provide Node.js APIs such as `fs`, `process`, or `http`; npm packages and static module imports/exports are not supported in this milestone. Full semantic TypeScript type-checking and multi-file project execution are planned for later releases.
+TS Studio 0.4.0 embeds the native Node.js runtime (`libnode.so`) from the full `nodejs-mobile` 24.22.1-0 build. Node runs in an Android native thread, and each project entry runs in a Node worker thread. It exposes Node APIs including `fs`, `path`, `http`, `https`, `crypto`, `process` and `Buffer`. Node 24 type stripping is available for supported `.ts`, `.cts` and `.mts` files.
+
+The bundled npm 11 CLI supports `install`, `uninstall` and `list`. Installs use `--ignore-scripts` because Android's embedded Node process cannot spawn arbitrary operating-system child processes. Pure-JavaScript npm packages are the first target; native addons and packages that require lifecycle scripts need prebuilt Android-compatible binaries and separate integration. The runtime requires Android API 24 or later (Android 7.0).
+
+## Platform limitations
+
+- Android 7.0 (API 24) or newer is required by the embedded Node.js mobile build.
+- `child_process.spawn()` and `child_process.fork()` are not supported by this Android embedding.
+- npm lifecycle scripts are disabled during install. Native addons need prebuilt Android binaries and compatible N-API.
+- One native Node.js runtime is started per app process; project programs run in worker threads and can be stopped from the IDE.
+- Long-running backend servers may be suspended or terminated when Android backgrounds the app. A foreground-service mode is a future milestone.
 
 ## Planned
 
-- Full TypeScript semantic type-checking
-- Multi-file module loading and project execution
-- Node.js-compatible APIs and npm package support
-- Integrated interactive terminal and stdin
-- npm package and project configuration support
+- Interactive terminal and stdin
+- Full TypeScript semantic diagnostics and project-aware language services
+- Foreground-service mode for long-running backend servers
 - Shared-folder import/export
 
 The first in-app runtime is available in version 0.3.0. Node.js compatibility remains a future milestone.
@@ -74,7 +85,7 @@ The editor assets and fonts are bundled into the APK and served locally through 
 Requirements:
 
 - JDK 17
-- Android SDK Platform 35 and Android Build Tools 35
+- Android SDK Platform 35, Android Build Tools 35, NDK 27.3.13750724 and CMake 3.22.1
 - Gradle 8.9
 - Node.js 20 or newer
 

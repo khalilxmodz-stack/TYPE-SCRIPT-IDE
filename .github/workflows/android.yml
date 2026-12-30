@@ -82,7 +82,19 @@ jobs:
           packages: platform-tools
 
       - name: Install Android SDK packages
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.3.13750724" "cmake;3.22.1"
+
+      - name: Prepare embedded Node.js runtime
+        run: bash scripts/prepare-node-runtime.sh
+
+      - name: Verify Node.js native runtime bundle
+        run: |
+          test -s app/src/main/jniLibs/armeabi-v7a/libnode.so
+          test -s app/src/main/jniLibs/arm64-v8a/libnode.so
+          test -s app/src/main/cpp/node/include/node/node.h
+          test -s app/src/main/assets/node-runtime/npm-bundle.zip
+          file app/src/main/jniLibs/armeabi-v7a/libnode.so
+          file app/src/main/jniLibs/arm64-v8a/libnode.so
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -95,7 +107,7 @@ jobs:
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: ts-studio-debug-apks
+          name: ts-studio-v0.4.0-node-runtime-apks
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
