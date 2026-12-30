@@ -18,11 +18,21 @@ import android.widget.EditText
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.RandomAccessFile
+import java.util.concurrent.atomic.AtomicLong
+import java.util.zip.ZipInputStream
 
 class MainActivity : Activity() {
     private lateinit var webView: WebView
     private lateinit var workspace: File
     private lateinit var assetLoader: WebViewAssetLoader
+    private lateinit var nodeHome: File
+    private lateinit var nodeIpc: File
+    private lateinit var nodeCommands: File
+    private lateinit var nodeEvents: File
+    private lateinit var nodeStatusFile: File
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -31,6 +41,13 @@ class MainActivity : Activity() {
         window.navigationBarColor = Color.rgb(17, 19, 24)
 
         workspace = File(filesDir, "workspace").apply { mkdirs() }
+        nodeHome = File(filesDir, "node-runtime").apply { mkdirs() }
+        nodeIpc = File(filesDir, "node-ipc").apply { mkdirs() }
+        nodeCommands = File(nodeIpc, "commands").apply { mkdirs() }
+        nodeEvents = File(nodeIpc, "events.ndjson")
+        nodeStatusFile = File(nodeIpc, "runtime-status.json")
+        if (!nodeEvents.exists()) nodeEvents.createNewFile()
+        writeNodeStatus("stopped", "Node.js has not been started.")
         assetLoader = WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
             .build()
@@ -46,6 +63,7 @@ class MainActivity : Activity() {
             settings.setSupportMultipleWindows(false)
 
             addJavascriptInterface(WorkspaceBridge(), "AndroidBridge")
+            addJavascriptInterface(NodeRuntimeBridge(), "NodeBridge")
             webChromeClient = object : WebChromeClient() {
                 override fun onJsPrompt(
                     view: WebView?,
@@ -128,6 +146,301 @@ console.log(message);
                 Charsets.UTF_8
             )
         }
+        createStarterNodeFiles()
+    }
+
+    private fun createStarterNodeFiles() {
+        val packageFile = File(workspace, "package.json")
+        if (!packageFile.exists()) {
+            packageFile.writeText(
+                """{
+  "name": "ts-studio-project",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "start": "node server.js"
+  }
+}
+""".trimIndent() + "\n",
+                Charsets.UTF_8
+            )
+        }
+
+        val serverFile = File(workspace, "server.js")
+        if (!serverFile.exists()) {
+            serverFile.writeText(
+                """const http = require("node:http");
+
+const port = Number(process.env.PORT || 3000);
+
+const server = http.createServer((request, response) => {
+  response.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+  response.end("Hello from TS Studio Node.js Runtime!\\n");
+});
+
+server.listen(port, "0.0.0.0", () => {
+  console.log("Server listening on http://0.0.0.0:" + port);
+});
+""".trimIndent() + "\n",
+                Charsets.UTF_8
+            )
+        }
+    }
+
+    private fun writeNodeStatus(status: String, message: String = "") {
+        try {
+            nodeStatusFile.parentFile?.mkdirs()
+            nodeStatusFile.writeText(
+                JSONObject()
+                    .put("status", status)
+                    .put("message", message)
+                    .put("updatedAt", System.currentTimeMillis())
+                    .toString(),
+                Charsets.UTF_8
+            )
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun copyRuntimeAsset(assets: android.content.res.AssetManager, name: String, destination: File) {
+        if (destination.isFile && destination.length() > 0L) return
+        destination.parentFile?.mkdirs()
+        assets.open("node-runtime/" + name).use { input ->
+            FileOutputStream(destination).use { output -> input.copyTo(output) }
+        }
+    }
+
+    private fun installNpmBundle(assets: android.content.res.AssetManager) {
+        val npmCli = File(nodeHome, "npm/node_modules/npm/bin/npm-cli.js")
+        if (npmCli.isFile) return
+
+        val zipFile = File(nodeHome, "npm-bundle.zip")
+        assets.open("node-runtime/npm-bundle.zip").use { input ->
+            FileOutputStream(zipFile).use { output -> input.copyTo(output) }
+        }
+
+        val destinationRoot = File(nodeHome, "npm").canonicalFile
+        destinationRoot.mkdirs()
+        ZipInputStream(FileInputStream(zipFile)).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                val destination = File(destinationRoot, entry.name).canonicalFile
+                if (!destination.path.startsWith(destinationRoot.path + File.separator)) {
+                    throw SecurityException("Invalid npm bundle entry path.")
+                }
+                if (entry.isDirectory) {
+                    destination.mkdirs()
+                } else {
+                    destination.parentFile?.mkdirs()
+                    FileOutputStream(destination).use { output -> zip.copyTo(output) }
+                }
+                zip.closeEntry()
+            }
+        }
+        zipFile.delete()
+        if (!npmCli.isFile) throw IllegalStateException("The bundled npm CLI is incomplete.")
+    }
+
+    private fun ensureNodeRuntimeStarted() {
+        synchronized(NodeRuntimeState.lock) {
+            if (NodeRuntimeState.started) return
+            NodeRuntimeState.started = true
+            NodeRuntimeState.status = "preparing"
+
+            val appContext = applicationContext
+            val workspacePath = workspace.absolutePath
+            val runtimeHome = nodeHome
+            val ipcDirectory = nodeIpc
+            val cachePath = File(cacheDir, "node-runtime").apply { mkdirs() }
+            val statusPath = nodeStatusFile.absolutePath
+
+            val thread = Thread({
+                try {
+                    copyRuntimeAsset(appContext.assets, "bootstrap.cjs", File(runtimeHome, "bootstrap.cjs"))
+                    copyRuntimeAsset(appContext.assets, "run-worker.cjs", File(runtimeHome, "run-worker.cjs"))
+                    copyRuntimeAsset(appContext.assets, "npm-worker.cjs", File(runtimeHome, "npm-worker.cjs"))
+                    installNpmBundle(appContext.assets)
+
+                    val temporaryPath = File(cachePath, "tmp").apply { mkdirs() }.absolutePath
+                    val homePath = File(runtimeHome, "home").apply { mkdirs() }.absolutePath
+                    val compileCachePath = File(cachePath, "compile-cache").apply { mkdirs() }.absolutePath
+                    val bootstrap = File(runtimeHome, "bootstrap.cjs")
+                    val npmCli = File(runtimeHome, "npm/node_modules/npm/bin/npm-cli.js")
+
+                    NodeNative.loadLibraries()
+                    NodeRuntimeState.status = "starting"
+                    writeNodeStatus("starting", "Starting embedded Node.js 24 runtime.")
+
+                    val arguments = arrayOf(
+                        "node",
+                        bootstrap.absolutePath,
+                        workspacePath,
+                        ipcDirectory.absolutePath,
+                        npmCli.absolutePath,
+                        statusPath
+                    )
+                    val exitCode = NodeNative.startNodeWithArguments(
+                        arguments,
+                        workspacePath,
+                        temporaryPath,
+                        homePath,
+                        compileCachePath
+                    )
+                    NodeRuntimeState.status = "stopped"
+                    writeNodeStatus("stopped", "Node.js exited with code " + exitCode + ".")
+                } catch (error: Throwable) {
+                    NodeRuntimeState.status = "failed"
+                    writeNodeStatus("failed", error.message ?: "Unable to start embedded Node.js.")
+                    synchronized(NodeRuntimeState.lock) {
+                        NodeRuntimeState.started = false
+                    }
+                }
+            }, "TSStudio-NodeRuntime")
+            thread.isDaemon = true
+            NodeRuntimeState.thread = thread
+            thread.start()
+        }
+    }
+
+    private fun enqueueNodeCommand(command: JSONObject): String {
+        ensureNodeRuntimeStarted()
+        val id = System.currentTimeMillis().toString() + "-" +
+            NodeRuntimeState.commandCounter.incrementAndGet()
+        val temporary = File(nodeCommands, id + ".tmp")
+        val ready = File(nodeCommands, id + ".cmd")
+        temporary.writeText(command.toString() + "\n", Charsets.UTF_8)
+        if (!temporary.renameTo(ready)) {
+            temporary.delete()
+            throw IllegalStateException("Unable to queue Node.js command.")
+        }
+        return id
+    }
+
+    private inner class NodeRuntimeBridge {
+        @JavascriptInterface
+        fun sendCommand(commandJson: String): String {
+            return try {
+                if (commandJson.length > 16 * 1024) {
+                    return JSONObject().put("ok", false).put("message", "Command is too large.").toString()
+                }
+                val request = JSONObject(commandJson)
+                val action = request.optString("action")
+
+                val queued = when (action) {
+                    "run" -> {
+                        val entryPath = request.optString("entry")
+                        val entry = resolveSafeFile(entryPath)
+                            ?: return JSONObject().put("ok", false).put("message", "Invalid entry file path.").toString()
+                        if (!entry.isFile) {
+                            return JSONObject().put("ok", false).put("message", "Entry file does not exist.").toString()
+                        }
+                        val extension = entry.extension.lowercase()
+                        if (extension !in setOf("js", "cjs", "mjs", "ts", "cts", "mts")) {
+                            return JSONObject().put("ok", false).put("message", "Supported files: .js, .cjs, .mjs, .ts, .cts and .mts.").toString()
+                        }
+                        enqueueNodeCommand(
+                            JSONObject()
+                                .put("action", "run")
+                                .put("entry", entryPath)
+                                .put("args", request.optJSONArray("args") ?: JSONArray())
+                        )
+                    }
+                    "stop" -> enqueueNodeCommand(JSONObject().put("action", "stop"))
+                    "npm" -> {
+                        val operation = request.optString("operation")
+                        if (operation !in setOf("install", "uninstall", "list")) {
+                            return JSONObject().put("ok", false).put("message", "Supported npm operations: install, uninstall, list.").toString()
+                        }
+                        val packages = request.optJSONArray("packages") ?: JSONArray()
+                        val validatedPackages = JSONArray()
+                        for (index in 0 until packages.length()) {
+                            val name = packages.optString(index).trim()
+                            if (
+                                name.isBlank() ||
+                                name.startsWith("-") ||
+                                name.contains("..") ||
+                                !name.matches(Regex("[A-Za-z0-9@][A-Za-z0-9@._/~:+-]{0,180}"))
+                            ) {
+                                return JSONObject().put("ok", false).put("message", "Invalid npm package name: " + name).toString()
+                            }
+                            validatedPackages.put(name)
+                        }
+                        if (operation != "list" && validatedPackages.length() == 0) {
+                            return JSONObject().put("ok", false).put("message", "Enter at least one npm package name.").toString()
+                        }
+                        enqueueNodeCommand(
+                            JSONObject()
+                                .put("action", "npm")
+                                .put("operation", operation)
+                                .put("packages", validatedPackages)
+                        )
+                    }
+                    else -> return JSONObject().put("ok", false).put("message", "Unknown Node.js command.").toString()
+                }
+
+                JSONObject().put("ok", true).put("commandId", queued).put("message", "Command queued.").toString()
+            } catch (error: Exception) {
+                JSONObject().put("ok", false).put("message", error.message ?: "Unable to queue Node.js command.").toString()
+            }
+        }
+
+        @JavascriptInterface
+        fun pollEvents(cursor: Long): String {
+            return try {
+                val events = JSONArray()
+                var nextCursor = cursor
+                if (nodeEvents.isFile) {
+                    RandomAccessFile(nodeEvents, "r").use { file ->
+                        val length = file.length()
+                        val start = if (cursor < 0L || cursor > length) 0L else cursor
+                        file.seek(start)
+                        val maxBytes = minOf(256 * 1024L, length - start).toInt()
+                        if (maxBytes > 0) {
+                            val bytes = ByteArray(maxBytes)
+                            val count = file.read(bytes)
+                            if (count > 0) {
+                                val chunk = String(bytes, 0, count, Charsets.UTF_8)
+                                val lastNewline = chunk.lastIndexOf('\n')
+                                if (lastNewline >= 0) {
+                                    val complete = chunk.substring(0, lastNewline + 1)
+                                    nextCursor = start + complete.toByteArray(Charsets.UTF_8).size
+                                    complete.lineSequence().filter { it.isNotBlank() }.forEach { line ->
+                                        try { events.put(JSONObject(line)) } catch (_: Exception) {}
+                                    }
+                                } else {
+                                    nextCursor = start
+                                }
+                            }
+                        } else {
+                            nextCursor = start
+                        }
+                    }
+                }
+
+                val runtime = if (nodeStatusFile.isFile) {
+                    try {
+                        JSONObject(nodeStatusFile.readText(Charsets.UTF_8))
+                    } catch (_: Exception) {
+                        JSONObject().put("status", NodeRuntimeState.status)
+                    }
+                } else {
+                    JSONObject().put("status", NodeRuntimeState.status)
+                }
+
+                JSONObject()
+                    .put("cursor", nextCursor)
+                    .put("events", events)
+                    .put("runtime", runtime)
+                    .toString()
+            } catch (error: Exception) {
+                JSONObject()
+                    .put("cursor", 0)
+                    .put("events", JSONArray())
+                    .put("error", error.message ?: "Unable to read Node.js events.")
+                    .toString()
+            }
+        }
     }
 
     private fun resolveSafeFile(relativePath: String): File? {
@@ -173,7 +486,11 @@ console.log(message);
                 if (depth > MAX_TREE_DEPTH || result.length() >= MAX_TREE_ITEMS) return
 
                 val children = directory.listFiles()
-                    ?.filter { !it.name.startsWith(".") }
+                    ?.filter {
+                        !it.name.startsWith(".") &&
+                            it.name != "node_modules" &&
+                            it.name != ".tsstudio"
+                    }
                     ?.sortedWith(
                         compareBy<File> { !it.isDirectory }
                             .thenBy { it.name.lowercase() }
@@ -338,4 +655,32 @@ console.log(message);
         private const val MAX_TREE_DEPTH = 16
         private const val MAX_TREE_ITEMS = 2000
     }
+}
+
+private object NodeRuntimeState {
+    val lock = Any()
+    val commandCounter = AtomicLong(0L)
+    @Volatile var started = false
+    @Volatile var status = "stopped"
+    @Volatile var thread: Thread? = null
+}
+
+private object NodeNative {
+    @Volatile private var loaded = false
+
+    fun loadLibraries() {
+        if (loaded) return
+        System.loadLibrary("node")
+        System.loadLibrary("tsstudio_node")
+        loaded = true
+    }
+
+    @JvmStatic
+    external fun startNodeWithArguments(
+        arguments: Array<String>,
+        workspacePath: String,
+        cachePath: String,
+        homePath: String,
+        compileCachePath: String
+    ): Int
 }
