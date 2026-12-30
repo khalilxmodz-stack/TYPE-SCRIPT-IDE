@@ -829,7 +829,7 @@ function setOutputStatus(status) {
 
 function syncRunAvailability() {
   const tab = activeTab();
-  const supported = tab && /\.(ts|js|mts|cts)$/i.test(tab.path);
+  const supported = tab && /\.(ts|js)$/i.test(tab.path);
   runButton.disabled = !supported || executionWorker !== null;
   stopButton.hidden = executionWorker === null;
   stopButton.disabled = executionWorker === null;
@@ -846,7 +846,7 @@ function finishExecution(exitCode, stateText, message = "") {
     executionWorker = null;
   }
 
-  runButton.disabled = !activeTab() || !/\.(ts|js|mts|cts)$/i.test(activePath || "");
+  runButton.disabled = !activeTab() || !/\.(ts|js)$/i.test(activePath || "");
   stopButton.hidden = true;
   stopButton.disabled = true;
   setOutputStatus(stateText);
@@ -871,8 +871,8 @@ function runActiveFile() {
     return;
   }
 
-  if (!/\.(ts|js|mts|cts)$/i.test(tab.path)) {
-    showToast("Run supports .ts, .js, .mts, and .cts files.");
+  if (!/\.(ts|js)$/i.test(tab.path)) {
+    showToast("Run supports .ts and .js files in this version.");
     return;
   }
 

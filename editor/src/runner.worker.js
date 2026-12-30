@@ -144,7 +144,7 @@ async function runProgram(data) {
   send("status", { text: "Compiling TypeScript..." });
 
   try {
-    const scriptKind = /\.(js|cjs|mjs)$/i.test(fileName)
+    const scriptKind = /\.js$/i.test(fileName)
       ? ts.ScriptKind.JS
       : ts.ScriptKind.TS;
 
