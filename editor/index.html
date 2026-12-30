@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="theme-color" content="#111318" />
     <title>TS Studio</title>
   </head>
@@ -10,6 +10,7 @@
     <div id="app">
       <header class="topbar">
         <div class="brand">
+          <button id="explorer-button" class="icon-button mobile-explorer-button" aria-label="Toggle project explorer" title="Project explorer">☰</button>
           <div class="brand-mark">TS</div>
           <div class="brand-copy">
             <strong>TS Studio</strong>
@@ -17,29 +18,45 @@
           </div>
         </div>
         <div class="toolbar">
-          <button id="new-file-button" class="icon-button" aria-label="New file" title="New file">＋</button>
-          <button id="save-button" class="icon-button" aria-label="Save file" title="Save file">Save</button>
-          <button id="run-button" class="run-button" disabled title="Code execution will be added in a future version">▶ Run</button>
-          <button id="menu-button" class="icon-button menu-button" aria-label="Toggle file explorer" title="Toggle file explorer">☰</button>
+          <button id="new-file-button" class="icon-button" aria-label="New file" title="New file">＋<span class="button-label"> File</span></button>
+          <button id="new-folder-button" class="icon-button" aria-label="New folder" title="New folder">▣<span class="button-label"> Folder</span></button>
+          <button id="settings-button" class="icon-button settings-button" aria-label="Editor settings" title="Editor settings">Aa</button>
+          <button id="save-button" class="icon-button save-button" aria-label="Save file" title="Save file">Save</button>
+          <button id="run-button" class="run-button" disabled title="Code execution will be added in a future version">▶<span class="button-label"> Run</span></button>
         </div>
       </header>
+
+      <div id="explorer-backdrop" class="explorer-backdrop"></div>
 
       <main class="workspace">
         <aside id="sidebar" class="sidebar">
           <div class="sidebar-heading">
             <span>EXPLORER</span>
-            <button id="refresh-files-button" class="subtle-button" title="Refresh files">↻</button>
+            <div class="sidebar-actions">
+              <button id="refresh-files-button" class="subtle-button" title="Refresh project">↻</button>
+              <button id="project-menu-button" class="subtle-button" title="Project actions">⋯</button>
+            </div>
           </div>
-          <div class="project-label"><span class="folder-icon">▾</span> MY PROJECT</div>
+          <button id="project-root-button" class="project-label" title="Select project root">
+            <span class="folder-icon">▾</span>
+            <span id="project-name">MY PROJECT</span>
+          </button>
           <div id="file-list" class="file-list"></div>
-          <div class="sidebar-footer">Stored on this device</div>
+          <div class="sidebar-footer">
+            <span id="file-count">0 items</span>
+            <span>Local workspace</span>
+          </div>
         </aside>
 
         <section class="editor-pane">
           <div id="tabs" class="tabs" role="tablist" aria-label="Open files"></div>
           <div class="editor-heading">
-            <span id="current-file-label">main.ts</span>
-            <span class="language-label">TypeScript</span>
+            <div class="breadcrumbs">
+              <span id="current-file-label">No file open</span>
+              <span class="breadcrumb-separator">›</span>
+              <span class="language-label">TypeScript</span>
+            </div>
+            <span id="cursor-position" class="cursor-position">Ln 1, Col 1</span>
           </div>
           <div id="editor" class="editor-host"></div>
           <div class="editor-footer">
@@ -51,10 +68,77 @@
       </main>
 
       <footer class="statusbar">
-        <span><i class="status-dot"></i> Local workspace</span>
-        <span>TS Studio 0.1.0</span>
+        <span><i class="status-dot"></i> <span id="status-message">Ready</span></span>
+        <span>TS Studio 0.2.0</span>
       </footer>
+
       <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+      <div id="settings-overlay" class="modal-backdrop" aria-hidden="true">
+        <section class="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+          <div class="modal-header">
+            <div>
+              <span class="modal-eyebrow">PERSONALIZATION</span>
+              <h2 id="settings-title">Editor Settings</h2>
+            </div>
+            <button id="close-settings-button" class="modal-close" aria-label="Close settings">×</button>
+          </div>
+          <label class="setting-field">
+            <span>Color Theme</span>
+            <select id="theme-select">
+              <option value="midnight">Midnight</option>
+              <option value="one-dark">One Dark</option>
+              <option value="dracula">Dracula</option>
+              <option value="nord">Nord</option>
+              <option value="monokai">Monokai</option>
+              <option value="github-light">GitHub Light</option>
+              <option value="solarized-light">Solarized Light</option>
+              <option value="tokyo-night">Tokyo Night</option>
+            </select>
+          </label>
+          <label class="setting-field">
+            <span>Editor Font</span>
+            <select id="font-select">
+              <option value="jetbrains">JetBrains Mono</option>
+              <option value="fira">Fira Code</option>
+              <option value="ibm-plex">IBM Plex Mono</option>
+              <option value="roboto">Roboto Mono</option>
+              <option value="source-code">Source Code Pro</option>
+              <option value="inconsolata">Inconsolata</option>
+              <option value="space">Space Mono</option>
+              <option value="system">System Monospace</option>
+            </select>
+          </label>
+          <label class="setting-field">
+            <span>Font Size <strong id="font-size-value">14 px</strong></span>
+            <input id="font-size-range" type="range" min="11" max="22" step="1" value="14" />
+          </label>
+          <label class="setting-check">
+            <input id="line-wrap-toggle" type="checkbox" checked />
+            <span>Word wrap</span>
+          </label>
+          <div class="modal-footer">
+            <button id="reset-settings-button" class="secondary-button">Reset to Default</button>
+            <button id="done-settings-button" class="primary-button">Done</button>
+          </div>
+        </section>
+      </div>
+
+      <div id="entry-menu-overlay" class="modal-backdrop" aria-hidden="true">
+        <section class="entry-menu" role="dialog" aria-modal="true" aria-labelledby="entry-menu-title">
+          <div class="modal-header">
+            <div>
+              <span class="modal-eyebrow">PROJECT ITEM</span>
+              <h2 id="entry-menu-title">Item Actions</h2>
+              <p id="entry-menu-path"></p>
+            </div>
+            <button id="close-entry-menu-button" class="modal-close" aria-label="Close menu">×</button>
+          </div>
+          <button id="rename-entry-button" class="menu-action">✎ <span>Rename or Move</span></button>
+          <button id="delete-entry-button" class="menu-action danger-action">⌫ <span>Delete</span></button>
+          <button id="cancel-entry-menu-button" class="secondary-button full-button">Cancel</button>
+        </section>
+      </div>
     </div>
     <script type="module" src="./src/main.js"></script>
   </body>

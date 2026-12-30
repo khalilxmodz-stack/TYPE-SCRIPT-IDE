@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.os.Bundle
 import android.webkit.JavascriptInterface
 import android.webkit.JsPromptResult
+import android.webkit.JsResult
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -53,10 +54,10 @@ class MainActivity : Activity() {
                     }
 
                     AlertDialog.Builder(this@MainActivity)
-                        .setTitle("Create File")
-                        .setMessage(message ?: "Enter a file path")
+                        .setTitle("TS Studio")
+                        .setMessage(message ?: "Enter a value")
                         .setView(input)
-                        .setPositiveButton("Create") { _, _ ->
+                        .setPositiveButton("Continue") { _, _ ->
                             result?.confirm(input.text.toString())
                         }
                         .setNegativeButton("Cancel") { _, _ ->
@@ -68,7 +69,24 @@ class MainActivity : Activity() {
                         .show()
                     return true
                 }
+
+                override fun onJsConfirm(
+                    view: WebView?,
+                    url: String?,
+                    message: String?,
+                    result: JsResult?
+                ): Boolean {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("TS Studio")
+                        .setMessage(message ?: "Are you sure?")
+                        .setPositiveButton("Confirm") { _, _ -> result?.confirm() }
+                        .setNegativeButton("Cancel") { _, _ -> result?.cancel() }
+                        .setOnCancelListener { result?.cancel() }
+                        .show()
+                    return true
+                }
             }
+
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(
                     view: WebView,
@@ -99,7 +117,12 @@ console.log(message);
     }
 
     private fun resolveSafeFile(relativePath: String): File? {
-        if (relativePath.isBlank() || relativePath.startsWith("/") || relativePath.contains('\\')) {
+        if (
+            relativePath.isBlank() ||
+            relativePath.startsWith("/") ||
+            relativePath.contains('\\') ||
+            relativePath.length > MAX_PATH_LENGTH
+        ) {
             return null
         }
 
@@ -133,22 +156,35 @@ console.log(message);
             val result = JSONArray()
 
             fun visit(directory: File, parent: String, depth: Int) {
-                if (depth > 12 || result.length() >= 500) return
+                if (depth > MAX_TREE_DEPTH || result.length() >= MAX_TREE_ITEMS) return
+
                 val children = directory.listFiles()
                     ?.filter { !it.name.startsWith(".") }
-                    ?.sortedWith(compareBy<File> { !it.isDirectory }.thenBy { it.name.lowercase() })
+                    ?.sortedWith(
+                        compareBy<File> { !it.isDirectory }
+                            .thenBy { it.name.lowercase() }
+                    )
                     ?: return
 
                 for (child in children) {
-                    if (result.length() >= 500) break
-                    val relative = if (parent.isEmpty()) child.name else parent + "/" + child.name
+                    if (result.length() >= MAX_TREE_ITEMS) break
+
+                    val relative = if (parent.isEmpty()) {
+                        child.name
+                    } else {
+                        parent + "/" + child.name
+                    }
+
                     result.put(
                         JSONObject()
                             .put("path", relative)
                             .put("name", child.name)
                             .put("isDirectory", child.isDirectory)
                     )
-                    if (child.isDirectory) visit(child, relative, depth + 1)
+
+                    if (child.isDirectory) {
+                        visit(child, relative, depth + 1)
+                    }
                 }
             }
 
@@ -179,19 +215,25 @@ console.log(message);
             if (content.toByteArray(Charsets.UTF_8).size > MAX_FILE_BYTES) {
                 return response(false, "Files are limited to 2 MB in this version.")
             }
+            if (file.exists() && !file.isFile) {
+                return response(false, "The selected path is a folder.")
+            }
 
             return try {
                 file.parentFile?.mkdirs()
                 val temporary = File(file.parentFile, file.name + ".tmp")
                 temporary.writeText(content, Charsets.UTF_8)
+
                 if (file.exists() && !file.delete()) {
                     temporary.delete()
                     return response(false, "Unable to replace the existing file.")
                 }
+
                 if (!temporary.renameTo(file)) {
                     temporary.delete()
                     return response(false, "Unable to save the file.")
                 }
+
                 response(true, "Saved.")
             } catch (_: Exception) {
                 response(false, "Unable to save the file.")
@@ -202,7 +244,7 @@ console.log(message);
         fun createFile(relativePath: String): String {
             val file = resolveSafeFile(relativePath)
                 ?: return response(false, "Invalid file path.")
-            if (file.exists()) return response(false, "A file with that name already exists.")
+            if (file.exists()) return response(false, "An item with that name already exists.")
 
             return try {
                 file.parentFile?.mkdirs()
@@ -214,16 +256,72 @@ console.log(message);
         }
 
         @JavascriptInterface
-        fun deleteFile(relativePath: String): String {
-            val file = resolveSafeFile(relativePath)
-                ?: return response(false, "Invalid file path.")
-            if (!file.isFile) return response(false, "File not found.")
-            return if (file.delete()) response(true, "File deleted.")
-            else response(false, "Unable to delete the file.")
+        fun createDirectory(relativePath: String): String {
+            val directory = resolveSafeFile(relativePath)
+                ?: return response(false, "Invalid folder path.")
+            if (directory.exists()) {
+                return response(false, "An item with that name already exists.")
+            }
+
+            return try {
+                if (directory.mkdirs()) response(true, "Folder created.")
+                else response(false, "Unable to create the folder.")
+            } catch (_: Exception) {
+                response(false, "Unable to create the folder.")
+            }
+        }
+
+        @JavascriptInterface
+        fun renameEntry(oldRelativePath: String, newRelativePath: String): String {
+            val source = resolveSafeFile(oldRelativePath)
+                ?: return response(false, "Invalid source path.")
+            val destination = resolveSafeFile(newRelativePath)
+                ?: return response(false, "Invalid destination path.")
+
+            if (!source.exists()) return response(false, "The selected item no longer exists.")
+            if (destination.exists()) return response(false, "An item with that name already exists.")
+
+            if (
+                source.isDirectory &&
+                destination.path.startsWith(source.path + File.separator)
+            ) {
+                return response(false, "A folder cannot be moved inside itself.")
+            }
+
+            return try {
+                destination.parentFile?.mkdirs()
+                if (source.renameTo(destination)) response(true, "Item renamed.")
+                else response(false, "Unable to rename this item.")
+            } catch (_: Exception) {
+                response(false, "Unable to rename this item.")
+            }
+        }
+
+        @JavascriptInterface
+        fun deleteEntry(relativePath: String): String {
+            val entry = resolveSafeFile(relativePath)
+                ?: return response(false, "Invalid item path.")
+            if (!entry.exists()) return response(false, "The selected item no longer exists.")
+
+            return try {
+                val deleted = if (entry.isDirectory) {
+                    entry.deleteRecursively()
+                } else {
+                    entry.delete()
+                }
+
+                if (deleted) response(true, "Item deleted.")
+                else response(false, "Unable to delete this item.")
+            } catch (_: Exception) {
+                response(false, "Unable to delete this item.")
+            }
         }
     }
 
     companion object {
         private const val MAX_FILE_BYTES = 2 * 1024 * 1024
+        private const val MAX_PATH_LENGTH = 512
+        private const val MAX_TREE_DEPTH = 16
+        private const val MAX_TREE_ITEMS = 2000
     }
 }
