@@ -54,6 +54,8 @@ const outputContent = document.querySelector("#output-content");
 const outputStatus = document.querySelector("#output-status");
 const runButton = document.querySelector("#run-button");
 const stopButton = document.querySelector("#stop-button");
+const nodeBridge = window.NodeBridge;
+const statusMessage = document.querySelector("#status-message");
 
 const themeCompartment = new Compartment();
 const fontCompartment = new Compartment();
@@ -69,10 +71,12 @@ let currentMenuPath = "";
 let currentMenuIsDirectory = false;
 let isSwitchingTab = false;
 let toastTimer;
-let executionWorker = null;
-let executionTimeout = null;
 let outputLineCount = 0;
-const RUN_TIMEOUT_MS = 12000;
+let nodeEventCursor = 0;
+let nodeRunActive = false;
+let nodeTaskActive = false;
+let nodeRuntimeReady = false;
+let nodePollTimer = null;
 const MAX_OUTPUT_LINES = 500;
 
 const defaultSettings = {
@@ -827,142 +831,209 @@ function setOutputStatus(status) {
   outputStatus.textContent = status;
 }
 
+function supportedNodeFile(path) {
+  return /\.(js|cjs|mjs|ts|cts|mts)$/i.test(path || "");
+}
+
 function syncRunAvailability() {
   const tab = activeTab();
-  const supported = tab && /\.(ts|js)$/i.test(tab.path);
-  runButton.disabled = !supported || executionWorker !== null;
-  stopButton.hidden = executionWorker === null;
-  stopButton.disabled = executionWorker === null;
+  runButton.disabled = !tab || !supportedNodeFile(tab.path) || nodeTaskActive;
+  stopButton.hidden = !nodeRunActive;
+  stopButton.disabled = !nodeRunActive;
 }
 
-function finishExecution(exitCode, stateText, message = "") {
-  if (executionTimeout !== null) {
-    clearTimeout(executionTimeout);
-    executionTimeout = null;
+function parseNodeBridge(raw) {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return { ok: false, message: "The embedded Node.js bridge returned an invalid response." };
   }
-
-  if (executionWorker) {
-    executionWorker.terminate();
-    executionWorker = null;
-  }
-
-  runButton.disabled = !activeTab() || !/\.(ts|js)$/i.test(activePath || "");
-  stopButton.hidden = true;
-  stopButton.disabled = true;
-  setOutputStatus(stateText);
-
-  if (message) appendOutput(exitCode === 0 ? "success" : "error", message);
-  if (exitCode !== null) {
-    appendOutput("system", "Process finished with exit code " + exitCode);
-  }
-
-  syncRunAvailability();
 }
 
-function stopExecution() {
-  if (!executionWorker) return;
-  finishExecution(130, "Stopped", "Execution stopped by user.");
+function sendNodeCommand(command) {
+  if (!nodeBridge) {
+    showToast("The embedded Node.js runtime is unavailable.");
+    return false;
+  }
+
+  const result = parseNodeBridge(nodeBridge.sendCommand(JSON.stringify(command)));
+  if (!result.ok) {
+    showToast(result.message || "Unable to queue Node.js command.");
+    appendOutput("error", result.message || "Unable to queue Node.js command.");
+    return false;
+  }
+
+  startNodePolling();
+  return true;
+}
+
+function handleNodeEvent(event) {
+  switch (event.type) {
+    case "runtime_ready":
+      nodeRuntimeReady = true;
+      statusMessage.textContent =
+        "Node.js " + (event.version || "ready") + " · " + (event.arch || "Android");
+      setOutputStatus("Node.js ready");
+      appendOutput(
+        "success",
+        "Embedded Node.js " + (event.version || "") + " (" + (event.arch || "Android") + ") is ready."
+      );
+      syncRunAvailability();
+      break;
+
+    case "run_started":
+      nodeRunActive = true;
+      nodeTaskActive = true;
+      setOutputStatus("Running");
+      appendOutput("system", "Running " + (event.entry || "project entry") + " with Node.js.");
+      syncRunAvailability();
+      break;
+
+    case "run_output":
+      appendOutput(event.level || "log", event.text || "");
+      break;
+
+    case "run_error":
+      appendOutput("error", event.text || "The Node.js program failed.");
+      break;
+
+    case "run_finished":
+      nodeRunActive = false;
+      nodeTaskActive = false;
+      setOutputStatus(event.code === 0 ? "Completed" : (event.code === 130 ? "Stopped" : "Exited"));
+      appendOutput("system", "Node.js process finished with exit code " + event.code + ".");
+      syncRunAvailability();
+      break;
+
+    case "npm_started":
+      nodeTaskActive = true;
+      setOutputStatus("npm " + event.operation);
+      appendOutput("system", "npm " + event.operation + " started.");
+      syncRunAvailability();
+      break;
+
+    case "npm_output":
+      appendOutput(event.level || "log", event.text || "");
+      break;
+
+    case "npm_finished":
+      nodeTaskActive = false;
+      setOutputStatus(event.code === 0 ? "npm completed" : "npm failed");
+      appendOutput(
+        event.code === 0 ? "success" : "error",
+        "npm finished with exit code " + event.code + "."
+      );
+      syncRunAvailability();
+      break;
+
+    case "system":
+      appendOutput("system", event.text || "");
+      break;
+  }
+}
+
+function pollNodeEvents() {
+  if (!nodeBridge) return;
+
+  const result = parseNodeBridge(nodeBridge.pollEvents(nodeEventCursor));
+  if (Number.isFinite(result.cursor)) nodeEventCursor = result.cursor;
+
+  const runtime = result.runtime || {};
+  if (runtime.status === "ready" && !nodeRuntimeReady) {
+    nodeRuntimeReady = true;
+    statusMessage.textContent = "Node.js " + (runtime.node || "ready") + " · " + (runtime.arch || "");
+  } else if (runtime.status === "failed" && !nodeRuntimeReady) {
+    statusMessage.textContent = "Node.js startup failed";
+    setOutputStatus("Runtime failed");
+    if (runtime.message) appendOutput("error", runtime.message);
+  }
+
+  for (const event of (Array.isArray(result.events) ? result.events : [])) {
+    handleNodeEvent(event);
+  }
+}
+
+function startNodePolling() {
+  if (nodePollTimer !== null) return;
+  pollNodeEvents();
+  nodePollTimer = window.setInterval(pollNodeEvents, 350);
 }
 
 function runActiveFile() {
   const tab = activeTab();
   if (!tab || !editorView) {
-    showToast("Open a TypeScript or JavaScript file first.");
+    showToast("Open a Node.js project file first.");
     return;
   }
 
-  if (!/\.(ts|js)$/i.test(tab.path)) {
-    showToast("Run supports .ts and .js files in this version.");
+  if (!supportedNodeFile(tab.path)) {
+    showToast("Supported files: .js, .cjs, .mjs, .ts, .cts, and .mts.");
     return;
   }
 
-  if (executionWorker) {
-    showToast("A program is already running.");
+  if (nodeTaskActive) {
+    showToast("Another Node.js task is already running.");
     return;
   }
 
-  const source = editorView.state.doc.toString();
-  if (source.length > 256 * 1024) {
-    showToast("The current file is larger than the 256 KB run limit.");
-    return;
+  if (tab.dirty) {
+    if (!saveTab(tab, true)) {
+      showToast("Save the current file before running it.");
+      return;
+    }
+    renderTabs();
   }
 
-  tab.content = source;
   openOutputPanel();
   outputContent.replaceChildren();
   outputLineCount = 0;
-  appendOutput("system", "Starting " + tab.path);
-  setOutputStatus("Starting...");
-  runButton.disabled = true;
-  stopButton.hidden = false;
-  stopButton.disabled = false;
+  appendOutput("system", "Starting embedded Node.js runtime...");
+  setOutputStatus("Starting Node.js");
 
-  try {
-    executionWorker = new Worker(
-      new URL("./runner.worker.js", import.meta.url),
-      { type: "module" }
-    );
-  } catch (error) {
-    executionWorker = null;
-    syncRunAvailability();
+  if (!sendNodeCommand({ action: "run", entry: tab.path, args: [] })) {
     setOutputStatus("Failed");
-    appendOutput("error", "Unable to start the TypeScript runtime: " + (error?.message || error));
     return;
   }
 
-  const worker = executionWorker;
-  worker.onmessage = (event) => {
-    const data = event.data || {};
+  statusMessage.textContent = "Node.js starting...";
+}
 
-    if (data.type === "status") {
-      setOutputStatus(data.text || "Running");
-      return;
-    }
-
-    if (data.type === "clear") {
-      clearOutput();
-      return;
-    }
-
-    if (data.type === "output" || data.type === "diagnostic") {
-      appendOutput(data.level || "log", data.text || "");
-      return;
-    }
-
-    if (data.type === "done") {
-      finishExecution(
-        Number.isInteger(data.exitCode) ? data.exitCode : 1,
-        data.exitCode === 0 ? "Completed" : "Failed",
-        data.durationMs !== undefined
-          ? "Execution time: " + data.durationMs + " ms"
-          : ""
-      );
-    }
-  };
-
-  worker.onerror = (event) => {
-    event.preventDefault?.();
-    finishExecution(1, "Runtime error", event.message || "An unexpected worker error occurred.");
-  };
-
-  executionTimeout = setTimeout(() => {
-    finishExecution(
-      124,
-      "Timed out",
-      "Execution exceeded the 12-second limit. The worker was terminated."
-    );
-  }, RUN_TIMEOUT_MS);
-
-  try {
-    worker.postMessage({
-      type: "run",
-      fileName: tab.path,
-      source
-    });
-    setOutputStatus("Compiling...");
-  } catch (error) {
-    finishExecution(1, "Failed", error?.message || "Unable to send source code to the runtime.");
+function stopExecution() {
+  if (!nodeRunActive) return;
+  if (sendNodeCommand({ action: "stop" })) {
+    setOutputStatus("Stopping...");
+    appendOutput("system", "Stop requested.");
   }
+}
+
+function manageNpmPackages() {
+  const value = window.prompt(
+    "Enter an npm command: install express, uninstall express, or list",
+    "install express"
+  );
+  if (value === null) return;
+
+  const parts = value.trim().split(/\s+/).filter(Boolean);
+  const operation = (parts.shift() || "").toLowerCase();
+  if (!["install", "uninstall", "list"].includes(operation)) {
+    showToast("Use install, uninstall, or list.");
+    return;
+  }
+  if (operation !== "list" && parts.length === 0) {
+    showToast("Enter at least one package name.");
+    return;
+  }
+  if (nodeTaskActive) {
+    showToast("Stop the running project before changing packages.");
+    return;
+  }
+
+  openOutputPanel();
+  outputContent.replaceChildren();
+  outputLineCount = 0;
+  appendOutput("system", "Queueing npm " + operation + (parts.length ? " " + parts.join(" ") : "") + "...");
+  setOutputStatus("npm queued");
+  sendNodeCommand({ action: "npm", operation, packages: parts });
 }
 
 function openSettings() {
@@ -1276,6 +1347,7 @@ entryMenuOverlay.addEventListener("click", (event) => {
 
 runButton.addEventListener("click", runActiveFile);
 stopButton.addEventListener("click", stopExecution);
+document.querySelector("#npm-button").addEventListener("click", manageNpmPackages);
 document.querySelector("#clear-output-button").addEventListener("click", clearOutput);
 document.querySelector("#hide-output-button").addEventListener("click", () => {
   outputPanel.hidden = true;
