@@ -10,7 +10,7 @@ fs.mkdirSync(commands,{recursive:true}); fs.mkdirSync(ipc,{recursive:true});
 if(!fs.existsSync(events)) fs.writeFileSync(events,"");
 process.chdir(root); process.env.HOME=process.env.HOME||root;
 process.env.TS_STUDIO_PROJECT_ROOT=root;
-let activeRun=null, activeNpm=null, activeRunId=null, sequence=0;
+let activeRun=null, activeNpm=null, activeRunId=null, stoppingRunId=null, sequence=0;
 
 function status(state,message){
   try { fs.writeFileSync(statusFile,JSON.stringify({status:state,message:message||"",node:process.version,arch:process.arch,updatedAt:Date.now()})); } catch {}
@@ -31,7 +31,7 @@ function resolveEntry(value){
   return full;
 }
 function runProject(command){
-  if(activeRun||activeNpm){emit("run_error",{text:"Another Node.js task is already running."});return;}
+  if(activeRun||activeNpm||stoppingRunId){emit("run_error",{text:"Another Node.js task is already running or stopping."});return;}
   let entry;
   try{entry=resolveEntry(command.entry);}catch(e){emit("run_error",{text:e.message});return;}
   const id=String(Date.now())+"-"+String(++sequence); activeRunId=id;
@@ -47,12 +47,18 @@ function runProject(command){
     if(m.type==="loaded")emit("system",{runId:id,text:"Entry module loaded."});
   });
   worker.on("error",e=>emit("run_error",{runId:id,text:e.stack||e.message}));
-  worker.on("exit",code=>{if(activeRun===worker){activeRun=null;activeRunId=null;}emit("run_finished",{runId:id,code:Number(code)||0});});
+  worker.on("exit",code=>{
+    if(activeRun===worker){activeRun=null;activeRunId=null;}
+    const wasStopped=stoppingRunId===id;
+    if(wasStopped)stoppingRunId=null;
+    emit("run_finished",{runId:id,code:wasStopped?130:(Number(code)||0)});
+  });
 }
 function stopProject(){
   if(!activeRun){emit("system",{text:"No project is running."});return;}
-  const worker=activeRun,id=activeRunId;activeRun=null;activeRunId=null;
-  worker.terminate().catch(()=>{}).finally(()=>emit("run_finished",{runId:id,code:130}));
+  const worker=activeRun,id=activeRunId;
+  activeRun=null;activeRunId=null;stoppingRunId=id;
+  worker.terminate().catch(()=>{});
 }
 function runNpm(command){
   if(activeRun||activeNpm){emit("npm_output",{level:"error",text:"Stop the running project before changing packages."});return;}

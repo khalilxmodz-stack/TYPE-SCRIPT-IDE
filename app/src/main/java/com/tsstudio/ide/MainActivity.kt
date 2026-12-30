@@ -204,7 +204,6 @@ server.listen(port, "0.0.0.0", () => {
     }
 
     private fun copyRuntimeAsset(assets: android.content.res.AssetManager, name: String, destination: File) {
-        if (destination.isFile && destination.length() > 0L) return
         destination.parentFile?.mkdirs()
         assets.open("node-runtime/" + name).use { input ->
             FileOutputStream(destination).use { output -> input.copyTo(output) }
@@ -289,6 +288,10 @@ server.listen(port, "0.0.0.0", () => {
                     )
                     NodeRuntimeState.status = "stopped"
                     writeNodeStatus("stopped", "Node.js exited with code " + exitCode + ".")
+                    synchronized(NodeRuntimeState.lock) {
+                        NodeRuntimeState.started = false
+                        NodeRuntimeState.thread = null
+                    }
                 } catch (error: Throwable) {
                     NodeRuntimeState.status = "failed"
                     writeNodeStatus("failed", error.message ?: "Unable to start embedded Node.js.")

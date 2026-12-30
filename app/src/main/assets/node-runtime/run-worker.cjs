@@ -23,7 +23,7 @@ async function run(){
   if(dir===root)break;dir=path.dirname(dir);
  }
  const ext=path.extname(entry).toLowerCase();
- const esm=ext===".mjs"||ext===".mts"||(ext===".js"&&type==="module");
+ const esm=ext===".mjs"||ext===".mts"||((ext===".js"||ext===".ts")&&type==="module");
  if(esm){const url=pathToFileURL(entry);url.searchParams.set("tsstudioRun",String(workerData.runId));await import(url.href);}
  else{delete require.cache[entry];Module._load(entry,null,true);}
  parentPort.postMessage({type:"loaded"});
