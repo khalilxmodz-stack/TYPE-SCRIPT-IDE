@@ -1,13 +1,16 @@
 package com.tsstudio.ide
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.graphics.Color
 import android.os.Bundle
 import android.webkit.JavascriptInterface
+import android.webkit.JsPromptResult
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.EditText
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -35,7 +38,37 @@ class MainActivity : Activity() {
             settings.setSupportMultipleWindows(false)
 
             addJavascriptInterface(WorkspaceBridge(), "AndroidBridge")
-            webChromeClient = WebChromeClient()
+            webChromeClient = object : WebChromeClient() {
+                override fun onJsPrompt(
+                    view: WebView?,
+                    url: String?,
+                    message: String?,
+                    defaultValue: String?,
+                    result: JsPromptResult?
+                ): Boolean {
+                    val input = EditText(this@MainActivity).apply {
+                        setSingleLine(true)
+                        setText(defaultValue.orEmpty())
+                        selectAll()
+                    }
+
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Create File")
+                        .setMessage(message ?: "Enter a file path")
+                        .setView(input)
+                        .setPositiveButton("Create") { _, _ ->
+                            result?.confirm(input.text.toString())
+                        }
+                        .setNegativeButton("Cancel") { _, _ ->
+                            result?.cancel()
+                        }
+                        .setOnCancelListener {
+                            result?.cancel()
+                        }
+                        .show()
+                    return true
+                }
+            }
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(
                     view: WebView,
