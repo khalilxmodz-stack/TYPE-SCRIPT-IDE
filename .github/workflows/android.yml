@@ -30,6 +30,23 @@ jobs:
           npm install --no-audit --no-fund
           npm run build
 
+      - name: Verify editor CSS bundle
+        working-directory: editor
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const html = fs.readFileSync("../app/src/main/assets/editor/index.html", "utf8");
+          const match = html.match(/<link[^>]+href="([^"]+\\.css)"/i);
+          if (!match) throw new Error("Vite did not emit a stylesheet link.");
+          const cssPath = new URL(match[1], "file://" + process.cwd() + "/../app/src/main/assets/editor/index.html").pathname;
+          if (!fs.existsSync(cssPath)) throw new Error("Bundled stylesheet is missing: " + cssPath);
+          const css = fs.readFileSync(cssPath, "utf8");
+          if (!css.includes(".topbar") || !css.includes(".modal-backdrop")) {
+            throw new Error("Bundled stylesheet is incomplete.");
+          }
+          console.log("Verified bundled stylesheet:", cssPath, css.length, "bytes");
+          NODE
+
       - name: Set up JDK 17
         uses: actions/setup-java@v6
         with:

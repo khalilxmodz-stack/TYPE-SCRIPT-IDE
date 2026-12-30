@@ -3,6 +3,7 @@ package com.tsstudio.ide
 import android.app.Activity
 import android.app.AlertDialog
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.webkit.JavascriptInterface
 import android.webkit.JsPromptResult
@@ -11,6 +12,8 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.WebResourceResponse
+import androidx.webkit.WebViewAssetLoader
 import android.widget.EditText
 import org.json.JSONArray
 import org.json.JSONObject
@@ -19,6 +22,7 @@ import java.io.File
 class MainActivity : Activity() {
     private lateinit var webView: WebView
     private lateinit var workspace: File
+    private lateinit var assetLoader: WebViewAssetLoader
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -27,13 +31,16 @@ class MainActivity : Activity() {
         window.navigationBarColor = Color.rgb(17, 19, 24)
 
         workspace = File(filesDir, "workspace").apply { mkdirs() }
+        assetLoader = WebViewAssetLoader.Builder()
+            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
+            .build()
         createStarterFile()
 
         webView = WebView(this).apply {
             setBackgroundColor(Color.rgb(17, 19, 24))
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            settings.allowFileAccess = true
+            settings.allowFileAccess = false
             settings.allowContentAccess = false
             settings.javaScriptCanOpenWindowsAutomatically = false
             settings.setSupportMultipleWindows(false)
@@ -88,19 +95,26 @@ class MainActivity : Activity() {
             }
 
             webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(
+                    view: WebView,
+                    request: WebResourceRequest
+                ): WebResourceResponse? {
+                    return assetLoader.shouldInterceptRequest(request.url)
+                }
+
                 override fun shouldOverrideUrlLoading(
                     view: WebView,
                     request: WebResourceRequest
                 ): Boolean {
-                    val url = request.url
-                    return url.scheme != "file" ||
-                        !url.path.orEmpty().startsWith("/android_asset/")
+                    val uri: Uri = request.url
+                    return uri.scheme != "https" ||
+                        uri.host != WebViewAssetLoader.DEFAULT_DOMAIN
                 }
             }
         }
 
         setContentView(webView)
-        webView.loadUrl("file:///android_asset/editor/index.html")
+        webView.loadUrl("https://appassets.androidplatform.net/assets/editor/index.html")
     }
 
     private fun createStarterFile() {

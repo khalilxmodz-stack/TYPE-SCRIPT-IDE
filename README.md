@@ -55,7 +55,7 @@ Code execution is not available yet. The runtime will be designed and tested in 
 - **Android build:** Gradle + Android Gradle Plugin
 - **CI:** GitHub Actions
 
-The editor assets and fonts are bundled into the APK. The editor does not need a network connection to load and the project does not include advertising or analytics SDKs.
+The editor assets and fonts are bundled into the APK and served locally through AndroidX WebViewAssetLoader on the reserved HTTPS app-assets origin. No external server is required to load the editor. The project does not include advertising or analytics SDKs.
 
 ## Build locally
 
