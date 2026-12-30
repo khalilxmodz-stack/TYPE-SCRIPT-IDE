@@ -35,11 +35,25 @@ jobs:
         run: |
           node --input-type=module <<'NODE'
           import fs from "node:fs";
-          const html = fs.readFileSync("../app/src/main/assets/editor/index.html", "utf8");
-          const match = html.match(/<link[^>]+href="([^"]+\\.css)"/i);
-          if (!match) throw new Error("Vite did not emit a stylesheet link.");
-          const cssPath = new URL(match[1], "file://" + process.cwd() + "/../app/src/main/assets/editor/index.html").pathname;
+          import path from "node:path";
+
+          const htmlPath = "../app/src/main/assets/editor/index.html";
+          const assetRoot = path.resolve("../app/src/main/assets/editor");
+          const html = fs.readFileSync(htmlPath, "utf8");
+          const stylesheetTag = [...html.matchAll(/<link\\b[^>]*>/gi)]
+            .map(([tag]) => tag)
+            .find((tag) => /rel="stylesheet"/i.test(tag));
+          if (!stylesheetTag) throw new Error("Vite did not emit a stylesheet link.");
+
+          const href = stylesheetTag.match(/href="([^"]+)"/i)?.[1];
+          if (!href) throw new Error("The stylesheet link has no href.");
+
+          const cssPath = path.resolve(assetRoot, href);
+          if (!cssPath.startsWith(assetRoot + path.sep)) {
+            throw new Error("The stylesheet path escaped the Android assets directory.");
+          }
           if (!fs.existsSync(cssPath)) throw new Error("Bundled stylesheet is missing: " + cssPath);
+
           const css = fs.readFileSync(cssPath, "utf8");
           if (!css.includes(".topbar") || !css.includes(".modal-backdrop")) {
             throw new Error("Bundled stylesheet is incomplete.");
