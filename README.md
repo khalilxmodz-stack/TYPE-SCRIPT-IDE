@@ -46,7 +46,7 @@ TS Studio is a lightweight Android IDE focused on TypeScript development. The ap
 - Stop button and a 12-second execution timeout
 - Syntax/transpile diagnostics before execution
 
-The initial runtime is a single-file JavaScript execution environment hosted by the Android WebView. It does not provide Node.js APIs such as `fs`, `process`, or `http`; npm packages and static module imports/exports are not supported in this milestone. Full semantic TypeScript type-checking and multi-file project execution are planned for later releases.
+The bundled compiler uses the TypeScript 6 compatibility API. The initial runtime is a single-file JavaScript execution environment hosted by the Android WebView. It does not provide Node.js APIs such as `fs`, `process`, or `http`; npm packages and static module imports/exports are not supported in this milestone. Full semantic TypeScript type-checking and multi-file project execution are planned for later releases.
 
 ## Planned
 
