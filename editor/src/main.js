@@ -18,6 +18,7 @@ const toastElement = document.querySelector("#toast");
 let editorView;
 let openTabs = [];
 let activePath = null;
+let isSwitchingTab = false;
 let toastTimer;
 
 const completions = [
@@ -118,9 +119,11 @@ function activateTab(path) {
   if (!tab) return;
 
   activePath = path;
+  isSwitchingTab = true;
   editorView.dispatch({
     changes: { from: 0, to: editorView.state.doc.length, insert: tab.content }
   });
+  isSwitchingTab = false;
   fileLabel.textContent = path;
   renderTabs();
   renderFiles();
@@ -210,7 +213,7 @@ function initializeEditor() {
       keymap.of([...defaultKeymap, indentWithTab]),
       EditorView.lineWrapping,
       EditorView.updateListener.of((update) => {
-        if (!update.docChanged) return;
+        if (!update.docChanged || isSwitchingTab) return;
         const tab = activeTab();
         if (tab) {
           tab.content = update.state.doc.toString();
