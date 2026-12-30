@@ -59,15 +59,17 @@ jobs:
             throw new Error("Bundled stylesheet is incomplete.");
           }
           console.log("Verified bundled stylesheet:", cssPath, css.length, "bytes");
-          const workerName = fs.readdirSync(path.join(assetRoot, "assets"))
-            .find((name) => name.startsWith("runner.worker-") && name.endsWith(".js"));
-          if (!workerName) throw new Error("The TypeScript execution worker was not bundled.");
-          const workerPath = path.join(assetRoot, "assets", workerName);
-          const workerCode = fs.readFileSync(workerPath, "utf8");
-          if (!workerCode.includes("transpileModule")) {
-            throw new Error("The TypeScript compiler is missing from the execution worker.");
+          const nodeRuntime = path.resolve("../app/src/main/assets/node-runtime");
+          for (const name of ["bootstrap.cjs", "run-worker.cjs", "npm-worker.cjs"]) {
+            const runtimeFile = path.join(nodeRuntime, name);
+            if (!fs.existsSync(runtimeFile)) throw new Error("Bundled Node runtime script is missing: " + name);
           }
-          console.log("Verified TypeScript runtime worker:", workerName, workerCode.length, "bytes");
+          const bootstrap = fs.readFileSync(path.join(nodeRuntime, "bootstrap.cjs"), "utf8");
+          const projectWorker = fs.readFileSync(path.join(nodeRuntime, "run-worker.cjs"), "utf8");
+          if (!bootstrap.includes("node:worker_threads") || !projectWorker.includes("node:worker_threads")) {
+            throw new Error("Node.js worker-thread runtime bootstrap is incomplete.");
+          }
+          console.log("Verified embedded Node.js bootstrap and project worker.");
           NODE
 
       - name: Set up JDK 17
@@ -93,6 +95,10 @@ jobs:
           test -s app/src/main/jniLibs/arm64-v8a/libnode.so
           test -s app/src/main/cpp/node/include/node/node.h
           test -s app/src/main/assets/node-runtime/npm-bundle.zip
+          test -s app/src/main/assets/node-runtime/bootstrap.cjs
+          test -s app/src/main/assets/node-runtime/run-worker.cjs
+          test -s app/src/main/assets/node-runtime/npm-worker.cjs
+          test -s app/src/main/assets/node-runtime/runtime-info.json
           file app/src/main/jniLibs/armeabi-v7a/libnode.so
           file app/src/main/jniLibs/arm64-v8a/libnode.so
 
