@@ -4,7 +4,7 @@
 
 TS Studio is a lightweight Android IDE focused on TypeScript development. The application UI and all in-app messages are English.
 
-## Current release: 0.2.0
+## Current release: 0.2.1
 
 ### Editor
 
