@@ -303,6 +303,11 @@ button:focus-visible, select:focus-visible, input:focus-visible {
 .menu-action span { font-size: 12px; font-weight: 600; }
 .danger-action { color: #ef7777; }
 .full-button { width: 100%; margin-top: 10px; }
+.project-actions { width: min(100%, 440px); }
+.project-action-note {
+  margin: 12px 2px 4px; color: var(--muted-color);
+  font-size: 10px; line-height: 1.55;
+}
 
 @media (max-width: 700px) {
   .topbar { height: 54px; min-height: 54px; padding: 0 8px; gap: 5px; }
