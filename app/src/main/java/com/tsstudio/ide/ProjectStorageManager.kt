@@ -320,12 +320,20 @@ class ProjectStorageManager(
         depth: Int
     ) {
         if (depth > MAX_DEPTH) throw IOException("The project folder is nested too deeply.")
-        val children = current.listFiles()?.sortedBy { it.name }
+        val children = current.listFiles()
+            ?.filter {
+                it.name != ".git" && it.name != "node_modules" && it.name != ".tsstudio" &&
+                    !it.name.endsWith(".tmp") && !it.name.endsWith(".bak")
+            }
+            ?.sortedBy { it.name }
             ?: throw IOException("Unable to read project folder: " + current.name)
+        if (relative.isNotEmpty() && children.isEmpty()) {
+            zip.putNextEntry(ZipEntry(relative + "/"))
+            zip.closeEntry()
+            return
+        }
         for (child in children) {
             val name = child.name
-            if (name == ".git" || name == "node_modules" || name == ".tsstudio") continue
-            if (name.endsWith(".tmp") || name.endsWith(".bak")) continue
             budget.addEntry()
             val childRelative = if (relative.isEmpty()) name else relative + "/" + name
             val canonical = child.canonicalFile
@@ -333,12 +341,7 @@ class ProjectStorageManager(
                 throw IOException("A project item points outside the workspace: " + childRelative)
             }
             if (child.isDirectory) {
-                val before = zip.size()
                 addWorkspaceToZip(root, child, childRelative, zip, budget, depth + 1)
-                if (before == zip.size()) {
-                    zip.putNextEntry(ZipEntry(childRelative + "/"))
-                    zip.closeEntry()
-                }
             } else if (child.isFile) {
                 if (child.length() > MAX_FILE_BYTES) {
                     throw IOException("A file exceeds the 128 MB export limit: " + childRelative)
@@ -369,6 +372,10 @@ class ProjectStorageManager(
         for (child in children) {
             if (child.name == ".git" || child.name == "node_modules" || child.name == ".tsstudio") continue
             if (child.name.endsWith(".tmp") || child.name.endsWith(".bak")) continue
+            val canonical = child.canonicalFile
+            if (!canonical.path.startsWith(workspace.canonicalPath + File.separator)) {
+                throw IOException("A project item points outside the workspace: " + child.name)
+            }
             budget.addEntry()
             if (child.isDirectory) {
                 var target = destination.findFile(child.name)
