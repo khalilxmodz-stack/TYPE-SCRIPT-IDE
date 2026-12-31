@@ -84,10 +84,10 @@ jobs:
             throw new Error("Node runtime stdin or npm run bridge is missing.");
           }
           console.log("Verified stdin, npm run and live TypeScript diagnostics.");
+          NODE
           node --check ../app/src/main/assets/node-runtime/bootstrap.cjs
           node --check ../app/src/main/assets/node-runtime/run-worker.cjs
           node --check src/diagnostics.js
-          NODE
 
       - name: Set up JDK 17
         uses: actions/setup-java@v6
