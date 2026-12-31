@@ -3,7 +3,6 @@ package com.tsstudio.ide
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
-import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -29,7 +28,7 @@ class ProjectStorageManager(
     private val onCompleted: (String, Boolean) -> Unit
 ) {
     private val preferences by lazy {
-        activity.getSharedPreferences("ts-studio-project-storage", Activity.MODE_PRIVATE)
+        activity.getSharedPreferences("ts-studio-project-storage", 0)
     }
 
     fun importProjectFolder(): String = launchTreePicker(REQUEST_IMPORT_FOLDER)
@@ -267,7 +266,7 @@ class ProjectStorageManager(
                         zip.closeEntry()
                         continue
                     }
-                    if (segments[0] == ".git" || segments[0] == "node_modules" || segments[0] == ".tsstudio") {
+                    if (segments.any { it == ".git" || it == "node_modules" || it == ".tsstudio" }) {
                         zip.closeEntry()
                         continue
                     }
@@ -452,16 +451,40 @@ class ProjectStorageManager(
 
     private fun replaceWorkspace(staging: File) {
         val parent = workspace.parentFile ?: throw IOException("The workspace has no parent folder.")
+        if (!workspace.exists() && !workspace.mkdirs()) {
+            throw IOException("Unable to create the project workspace.")
+        }
         val backup = File(parent, "workspace-previous-" + System.nanoTime())
-        val hadWorkspace = workspace.exists()
-        if (hadWorkspace && !workspace.renameTo(backup)) {
-            throw IOException("Unable to move the current workspace aside.")
+        if (!backup.mkdirs()) throw IOException("Unable to create a temporary workspace backup.")
+
+        val movedOld = mutableListOf<File>()
+        try {
+            for (old in workspace.listFiles() ?: emptyArray()) {
+                val saved = File(backup, old.name)
+                if (!old.renameTo(saved)) {
+                    throw IOException("Unable to safely stage the current workspace.")
+                }
+                movedOld.add(saved)
+            }
+
+            for (incoming in staging.listFiles() ?: emptyArray()) {
+                val destination = File(workspace, incoming.name)
+                if (!incoming.renameTo(destination)) {
+                    throw IOException("Unable to activate imported item: " + incoming.name)
+                }
+            }
+        } catch (error: Exception) {
+            for (current in workspace.listFiles() ?: emptyArray()) {
+                current.deleteRecursively()
+            }
+            for (saved in movedOld) {
+                saved.renameTo(File(workspace, saved.name))
+            }
+            throw error
+        } finally {
+            backup.deleteRecursively()
+            staging.deleteRecursively()
         }
-        if (!staging.renameTo(workspace)) {
-            if (hadWorkspace) backup.renameTo(workspace)
-            throw IOException("Unable to activate the imported project.")
-        }
-        if (backup.exists()) backup.deleteRecursively()
     }
 
     private fun copyLimited(
