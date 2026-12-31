@@ -129,7 +129,7 @@ class NodeRuntimeService : Service() {
                 file.seek(eventCursor)
                 while (file.filePointer < length) {
                     val line = file.readLine() ?: break
-                    if (line.contains("\"type\":\"run_finished\"")) {
+                    if (line.contains("\"type\":\"run_finished\"") || line.contains("\"type\":\"npm_finished\"")) {
                         eventCursor = file.filePointer
                         return true
                     }
