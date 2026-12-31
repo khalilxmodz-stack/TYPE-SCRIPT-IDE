@@ -25,6 +25,7 @@
           <button id="run-button" class="run-button" disabled title="Run current TypeScript or JavaScript file">▶<span class="button-label"> Run</span></button>
           <button id="stop-button" class="stop-button" hidden title="Stop running code">■<span class="button-label"> Stop</span></button>
           <button id="npm-button" class="icon-button npm-button" title="Manage npm packages">npm</button>
+          <button id="terminal-button" class="icon-button terminal-button" title="Open terminal" aria-label="Open terminal">&gt;_</button>
         </div>
       </header>
 
@@ -66,25 +67,31 @@
             <span>UTF-8</span>
             <span>Spaces: 2</span>
           </div>
-          <section id="output-panel" class="output-panel" hidden aria-label="Program output">
+          <section id="output-panel" class="output-panel" hidden aria-label="Terminal">
             <div class="output-header">
               <div class="output-heading">
-                <span class="output-title">OUTPUT</span>
+                <span class="output-title">TERMINAL</span>
                 <span id="output-status" class="output-status">Ready</span>
               </div>
               <div class="output-actions">
                 <button id="clear-output-button" class="output-action">Clear</button>
-                <button id="hide-output-button" class="output-close" aria-label="Hide output" title="Hide output">×</button>
+                <button id="background-button" class="terminal-action" type="button" disabled aria-pressed="false">Background</button>
+                <button id="hide-output-button" class="output-close" aria-label="Hide terminal" title="Hide terminal">×</button>
               </div>
             </div>
             <div id="output-content" class="output-content" role="log" aria-live="polite">
-              <div class="output-empty">Run a TypeScript or JavaScript file to see its output.</div>
+              <div class="output-empty">Type help to see terminal commands, or run a file to start Node.js.</div>
             </div>
             <form id="stdin-form" class="stdin-form" autocomplete="off">
               <span class="stdin-prompt">&gt;_</span>
-              <input id="stdin-input" type="text" placeholder="Type input for process.stdin…" aria-label="Program standard input" disabled />
-              <button id="stdin-send-button" class="stdin-send" type="submit" disabled>Send</button>
-              <button id="stdin-eof-button" class="stdin-eof" type="button" disabled>EOF</button>
+              <textarea id="stdin-input" rows="2" placeholder="Type a command or multiline input…" aria-label="Terminal command or program standard input" disabled></textarea>
+              <div class="terminal-input-actions">
+                <button id="history-up-button" class="terminal-history-button" type="button" aria-label="Previous command">↑</button>
+                <button id="history-down-button" class="terminal-history-button" type="button" aria-label="Next command">↓</button>
+                <button id="stdin-send-button" class="stdin-send" type="submit" disabled>Send</button>
+                <button id="stdin-eof-button" class="stdin-eof" type="button" disabled>EOF</button>
+              </div>
+              <small class="terminal-help">Enter adds a line · Ctrl+Enter sends · ↑ / ↓ history</small>
             </form>
           </section>
         </section>
@@ -93,7 +100,7 @@
       <footer class="statusbar">
         <span><i class="status-dot"></i> <span id="status-message">Ready</span></span>
         <span id="diagnostics-status" class="diagnostics-status">0 errors · 0 warnings</span>
-        <span>TS Studio 0.5.0</span>
+        <span>TS Studio 0.6.0</span>
       </footer>
 
       <div id="toast" class="toast" role="status" aria-live="polite"></div>
