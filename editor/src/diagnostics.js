@@ -276,6 +276,68 @@ export function createWorkspaceDiagnostics({ bridge, getOpenTabs, getActivePath,
     return results;
   };
 
+  function memberCompletionFromTypeChecker(current, context) {
+    const beforeCursor = current.content.slice(0, context.pos);
+    const match = /([A-Za-z_$][\w$]*)\.([A-Za-z_$]*)$/.exec(beforeCursor);
+    if (!match) return null;
+
+    try {
+      const program = service.getProgram();
+      const sourceFile = program?.getSourceFile(current.fileName);
+      if (!program || !sourceFile) return null;
+
+      const expressionName = match[1];
+      const typedPrefix = match[2];
+      const expressionStart = context.pos - match[0].length;
+      let expressionNode = null;
+
+      const findExpression = (node) => {
+        if (
+          node.kind === ts.SyntaxKind.Identifier &&
+          node.text === expressionName &&
+          node.getStart(sourceFile) === expressionStart
+        ) {
+          expressionNode = node;
+          return;
+        }
+        ts.forEachChild(node, findExpression);
+      };
+      findExpression(sourceFile);
+      if (!expressionNode) return null;
+
+      const checker = program.getTypeChecker();
+      const type = checker.getTypeAtLocation(expressionNode);
+      const properties = checker.getPropertiesOfType(type);
+      if (!properties.length) return null;
+
+      const options = properties
+        .filter((property) => property.getName().startsWith(typedPrefix))
+        .slice(0, 120)
+        .map((property) => {
+          const declaration = property.valueDeclaration || property.declarations?.[0] || expressionNode;
+          const propertyType = checker.getTypeOfSymbolAtLocation(property, declaration);
+          const documentation = ts.displayPartsToString(property.getDocumentationComment(checker));
+          return {
+            label: property.getName(),
+            type: property.flags & ts.SymbolFlags.Method ? "method" : "property",
+            detail: checker.typeToString(propertyType, declaration, ts.TypeFormatFlags.NoTruncation),
+            info: documentation,
+            apply: property.getName()
+          };
+        });
+      if (!options.length) return null;
+
+      return {
+        from: context.pos - typedPrefix.length,
+        to: context.pos,
+        options,
+        validFor: /^[\w$]*$/
+      };
+    } catch {
+      return null;
+    }
+  }
+
   lint.complete = (context) => {
     try {
       const current = syncDocument(context.state);
@@ -287,22 +349,24 @@ export function createWorkspaceDiagnostics({ bridge, getOpenTabs, getActivePath,
         includeCompletionsForModuleExports: true,
         includeCompletionsWithSnippetText: true
       });
-      if (!info?.entries?.length) return null;
-      const word = context.matchBefore?.(/[\w$]*/);
-      const replacement = info.optionalReplacementSpan;
-      const from = replacement?.start ?? word?.from ?? context.pos;
-      const to = replacement ? replacement.start + replacement.length : context.pos;
-      return {
-        from,
-        to,
-        options: info.entries.slice(0, 120).map((entry) => ({
-          label: entry.name,
-          type: entry.kind || "text",
-          detail: [entry.kind, entry.source].filter(Boolean).join(" · "),
-          apply: entry.insertText || entry.name
-        })),
-        validFor: /^[\w$]*$/
-      };
+      if (info?.entries?.length) {
+        const word = context.matchBefore?.(/[\w$]*/);
+        const replacement = info.optionalReplacementSpan;
+        const from = replacement?.start ?? word?.from ?? context.pos;
+        const to = replacement ? replacement.start + replacement.length : context.pos;
+        return {
+          from,
+          to,
+          options: info.entries.slice(0, 120).map((entry) => ({
+            label: entry.name,
+            type: entry.kind || "text",
+            detail: [entry.kind, entry.source].filter(Boolean).join(" · "),
+            apply: entry.insertText || entry.name
+          })),
+          validFor: /^[\w$]*$/
+        };
+      }
+      return memberCompletionFromTypeChecker(current, context);
     } catch {
       return null;
     }
