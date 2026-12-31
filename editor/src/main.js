@@ -1404,7 +1404,7 @@ window.tsStudioWorkspaceChanged = (message, success) => {
     renderTabs();
     renderTree();
     const items = getWorkspaceItems();
-    const first = items.find((item) => !item.isDirectory && /\\.(ts|cts|mts|js|cjs|mjs)$/i.test(item.path))
+    const first = items.find((item) => !item.isDirectory && /\.(ts|cts|mts|js|cjs|mjs)$/i.test(item.path))
       || items.find((item) => !item.isDirectory && item.path === "package.json");
     if (first) openFile(first.path);
   }
