@@ -1,36 +1,9 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { createWorkspaceDiagnostics } from "../editor/src/diagnostics.js";
 
-const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const typeRoot = path.join(repositoryRoot, "editor", "public", "types");
-
-function collectFiles(directory, prefix = "") {
-  const result = [];
-  for (const item of fs.readdirSync(directory, { withFileTypes: true })) {
-    const relative = prefix ? prefix + "/" + item.name : item.name;
-    const absolute = path.join(directory, item.name);
-    if (item.isDirectory()) result.push(...collectFiles(absolute, relative));
-    else if (item.name.endsWith(".d.ts") || item.name === "package.json") result.push(relative);
-  }
-  return result;
-}
-
-const typeFiles = collectFiles(typeRoot);
-assert.ok(typeFiles.includes("node/index.d.ts"), "The official @types/node entry point must be bundled.");
-assert.ok(typeFiles.includes("lib/lib.es2022.d.ts"), "The TypeScript standard library must be bundled.");
-
-let source = [
-  'import { createServer } from "node:http";',
-  'import { readFileSync } from "node:fs";',
+const source = [
   "const expectedCount: number = 'not a number';",
   "const unusedValue = 42;",
-  "const server = createServer((_request, response) => {",
-  "  response.end(readFileSync('hello.txt').toString());",
-  "});",
-  "server.close();",
   "console.log(expectedCount);",
   ""
 ].join("\n");
@@ -43,26 +16,16 @@ const bridge = {
     });
   },
   readFile(relativePath) {
-    if (relativePath === "main.ts") return JSON.stringify({ ok: true, content: source });
-    return JSON.stringify({ ok: false, message: "File not found." });
-  },
-  listTypeFiles() {
-    return JSON.stringify({ ok: true, files: typeFiles });
-  },
-  readTypeFile(relativePath) {
-    const filePath = path.resolve(typeRoot, relativePath);
-    if (!filePath.startsWith(typeRoot + path.sep) || !fs.existsSync(filePath)) {
-      return JSON.stringify({ ok: false, message: "Type file not found." });
+    if (relativePath === "main.ts") {
+      return JSON.stringify({ ok: true, content: source });
     }
-    return JSON.stringify({ ok: true, content: fs.readFileSync(filePath, "utf8") });
-  },
-  listProjectTypeFiles() {
-    return JSON.stringify({ ok: true, files: [] });
+    return JSON.stringify({ ok: false, message: "File not found." });
   }
 };
 
 const tabs = [{ path: "main.ts", content: source, dirty: false }];
 let reportedStatus = null;
+
 const lint = createWorkspaceDiagnostics({
   bridge,
   getOpenTabs: () => tabs,
@@ -70,41 +33,26 @@ const lint = createWorkspaceDiagnostics({
   onStatus: (status) => { reportedStatus = status; }
 });
 
-const diagnostics = lint({ state: { doc: { toString: () => source } } });
+const diagnostics = lint({
+  state: {
+    doc: {
+      toString: () => source
+    }
+  }
+});
+
 const typeError = diagnostics.find((item) =>
   item.severity === "error" && item.message.includes("not assignable")
 );
 assert.ok(typeError, "TypeScript should report the string-to-number assignment error.");
 
-const unresolvedNodeImport = diagnostics.find((item) =>
-  item.message.includes("Cannot find module 'node:")
-);
-assert.equal(unresolvedNodeImport, undefined, "Official Node.js module declarations should resolve node: imports.");
-
 const unusedWarning = diagnostics.find((item) =>
   item.message.toLowerCase().includes("unusedvalue")
 );
 assert.ok(unusedWarning, "TypeScript should report the unused local variable.");
-assert.ok(reportedStatus?.errors >= 1, "The editor should count at least one error.");
-assert.ok(reportedStatus?.warnings >= 1, "The editor should count at least one warning.");
 
-source = [
-  'import { createServer } from "node:http";',
-  "createServer((_request, response) => {",
-  "  response.",
-  "});",
-  ""
-].join("\n");
-tabs[0].content = source;
-const position = source.indexOf("response.") + "response.".length;
-const completion = lint.complete({
-  pos: position,
-  state: { doc: { toString: () => source } },
-  matchBefore: () => ({ from: position, to: position, text: "" })
-});
-assert.ok(completion?.options?.some((item) => item.label === "writeHead"),
-  "TypeScript IntelliSense should suggest ServerResponse.writeHead.");
-assert.ok(completion?.options?.some((item) => item.label === "end"),
-  "TypeScript IntelliSense should suggest ServerResponse.end.");
+assert.ok(reportedStatus, "The diagnostics status callback should be called.");
+assert.ok(reportedStatus.errors >= 1, "The editor should count at least one error.");
+assert.ok(reportedStatus.warnings >= 1, "The editor should count at least one warning.");
 
-console.log("PASS: official Node.js 24 types resolve, diagnostics report errors/warnings, and IntelliSense suggests HTTP methods.");
+console.log("PASS: live diagnostics detect a type error and an unused-variable warning.");

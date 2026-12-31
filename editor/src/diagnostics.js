@@ -1,10 +1,76 @@
 import * as ts from "typescript";
 
 const PROJECT_ROOT = "/__ts_studio_project__";
-const TYPE_ROOT = PROJECT_ROOT + "/node_modules/@types";
-const NODE_ROOT = TYPE_ROOT + "/node";
-const UNDICI_ROOT = PROJECT_ROOT + "/node_modules/undici-types";
-const LIB_ROOT = PROJECT_ROOT + "/__typescript_lib__";
+const GLOBALS_FILE = PROJECT_ROOT + "/__node_globals__.d.ts";
+
+const NODE_GLOBALS = [
+  "interface Object { toString(): string; valueOf(): Object; }",
+  "interface Function { apply(thisArg: any, argArray?: any): any; call(thisArg: any, ...args: any[]): any; bind(thisArg: any, ...args: any[]): any; }",
+  "interface CallableFunction extends Function {}",
+  "interface NewableFunction extends Function {}",
+  "interface IArguments { length: number; callee: Function; [index: number]: any; }",
+  "interface String { readonly length: number; charAt(pos: number): string; includes(search: string, pos?: number): boolean; startsWith(search: string, pos?: number): boolean; endsWith(search: string, pos?: number): boolean; slice(start?: number, end?: number): string; split(separator: string | RegExp): string[]; toLowerCase(): string; toUpperCase(): string; trim(): string; }",
+  "interface Number { toFixed(digits?: number): string; toString(radix?: number): string; }",
+  "interface Boolean {}",
+  "interface RegExp { test(value: string): boolean; exec(value: string): any; }",
+  "interface Array<T> { length: number; [index: number]: T; push(...items: T[]): number; pop(): T | undefined; map<U>(cb: (value: T, index: number, array: T[]) => U): U[]; filter(cb: (value: T, index: number, array: T[]) => unknown): T[]; find(cb: (value: T, index: number, array: T[]) => unknown): T | undefined; findIndex(cb: (value: T, index: number, array: T[]) => unknown): number; forEach(cb: (value: T, index: number, array: T[]) => void): void; includes(value: T): boolean; join(separator?: string): string; slice(start?: number, end?: number): T[]; sort(compare?: (a: T, b: T) => number): this; reverse(): T[]; concat(...items: T[]): T[]; }",
+  "interface ReadonlyArray<T> { readonly length: number; readonly [index: number]: T; map<U>(cb: (value: T, index: number, array: readonly T[]) => U): U[]; filter(cb: (value: T, index: number, array: readonly T[]) => unknown): T[]; find(cb: (value: T, index: number, array: readonly T[]) => unknown): T | undefined; forEach(cb: (value: T, index: number, array: readonly T[]) => void): void; includes(value: T): boolean; join(separator?: string): string; }",
+  "interface PromiseLike<T> { then<TResult1 = T, TResult2 = never>(ok?: ((value: T) => TResult1 | PromiseLike<TResult1>) | null, fail?: ((reason: any) => TResult2 | PromiseLike<TResult2>) | null): PromiseLike<TResult1 | TResult2>; }",
+  "interface Promise<T> extends PromiseLike<T> { catch<TResult = never>(fail?: ((reason: any) => TResult | PromiseLike<TResult>) | null): Promise<T | TResult>; finally(callback?: (() => void) | null): Promise<T>; }",
+  "interface Iterable<T> { [Symbol.iterator](): Iterator<T>; }",
+  "interface Iterator<T> { next(...args: any[]): IteratorResult<T>; }",
+  "interface IteratorResult<T> { done?: boolean; value: T; }",
+  "interface Map<K, V> { get(key: K): V | undefined; set(key: K, value: V): this; has(key: K): boolean; delete(key: K): boolean; readonly size: number; }",
+  "interface Set<T> { add(value: T): this; has(value: T): boolean; delete(value: T): boolean; readonly size: number; }",
+  "interface WeakMap<K extends object, V> { get(key: K): V | undefined; set(key: K, value: V): this; has(key: K): boolean; }",
+  "interface WeakSet<T extends object> { add(value: T): this; has(value: T): boolean; }",
+  "interface Error { name: string; message: string; stack?: string; }",
+  "interface TypeError extends Error {} interface RangeError extends Error {} interface SyntaxError extends Error {}",
+  "interface PropertyDescriptor { configurable?: boolean; enumerable?: boolean; value?: any; writable?: boolean; get?(): any; set?(value: any): void; }",
+  "type PropertyKey = string | number | symbol;",
+  "type ThisType<T> = {};",
+  "type Partial<T> = { [P in keyof T]?: T[P]; };",
+  "type Required<T> = { [P in keyof T]-?: T[P]; };",
+  "type Readonly<T> = { readonly [P in keyof T]: T[P]; };",
+  "type Pick<T, K extends keyof T> = { [P in K]: T[P]; };",
+  "type Record<K extends keyof any, T> = { [P in K]: T; };",
+  "type Exclude<T, U> = T extends U ? never : T;",
+  "type Extract<T, U> = T extends U ? T : never;",
+  "type Omit<T, K extends keyof any> = Pick<T, Exclude<keyof T, K>>;",
+  "type NonNullable<T> = T & {};",
+  "type Parameters<T extends (...args: any) => any> = T extends (...args: infer P) => any ? P : never;",
+  "type ReturnType<T extends (...args: any) => any> = T extends (...args: any) => infer R ? R : any;",
+  "type Awaited<T> = T extends PromiseLike<infer U> ? Awaited<U> : T;",
+  "interface SymbolConstructor { readonly iterator: unique symbol; }",
+  "declare var Symbol: SymbolConstructor;",
+  "declare var console: any; declare var process: any; declare var Buffer: any;",
+  "declare var __dirname: string; declare var __filename: string; declare var require: (name: string) => any;",
+  "declare var module: any; declare var exports: any; declare var fetch: any; declare var URL: any;",
+  "declare var URLSearchParams: any; declare var TextEncoder: any; declare var TextDecoder: any;",
+  "declare var setTimeout: any; declare var setInterval: any; declare var clearTimeout: any; declare var clearInterval: any;",
+  "declare var queueMicrotask: any; declare var globalThis: any; declare var JSON: any; declare var Math: any;",
+  "declare var Date: any; declare var Object: any; declare var Array: any; declare var Promise: any;",
+  "declare var Map: any; declare var Set: any; declare var Error: any; declare var TypeError: any;",
+  "declare var RangeError: any; declare var RegExp: any;",
+  "declare module 'node:*' { const value: any; export = value; }",
+  "declare module 'node:fs' { const value: any; export = value; }",
+  "declare module 'node:path' { const value: any; export = value; }",
+  "declare module 'node:http' { const value: any; export = value; }",
+  "declare module 'node:https' { const value: any; export = value; }",
+  "declare module 'node:crypto' { const value: any; export = value; }",
+  "declare module 'node:os' { const value: any; export = value; }",
+  "declare module 'node:url' { const value: any; export = value; }",
+  "declare module 'node:readline' { const value: any; export = value; }",
+  "declare module 'node:events' { const value: any; export = value; }",
+  "declare module 'node:stream' { const value: any; export = value; }",
+  "declare module 'node:buffer' { const value: any; export = value; }",
+  "declare module 'node:assert' { const value: any; export = value; }",
+  "declare module 'node:util' { const value: any; export = value; }",
+  "declare module 'node:worker_threads' { const value: any; export = value; }",
+  "declare module 'node:net' { const value: any; export = value; }",
+  "declare module 'node:tls' { const value: any; export = value; }",
+  "declare module 'node:zlib' { const value: any; export = value; }"
+].join("\n");
 
 function parse(raw) {
   try { return JSON.parse(raw); } catch { return { ok: false }; }
@@ -15,37 +81,17 @@ function normalize(name) {
 function isSource(name) {
   return /\.(?:[cm]?tsx?|jsx?|d\.ts)$/i.test(name);
 }
-function assetPathFor(fileName) {
-  const name = normalize(fileName);
-  if (name.startsWith(NODE_ROOT + "/")) return "node/" + name.slice(NODE_ROOT.length + 1);
-  if (name.startsWith(UNDICI_ROOT + "/")) return "undici-types/" + name.slice(UNDICI_ROOT.length + 1);
-  if (name.startsWith(LIB_ROOT + "/")) return "lib/" + name.slice(LIB_ROOT.length + 1);
-  return null;
-}
-function virtualPathForAsset(assetPath) {
-  if (assetPath.startsWith("node/")) return NODE_ROOT + "/" + assetPath.slice(5);
-  if (assetPath.startsWith("undici-types/")) return UNDICI_ROOT + "/" + assetPath.slice(13);
-  if (assetPath.startsWith("lib/")) return LIB_ROOT + "/" + assetPath.slice(4);
-  return null;
-}
 
 export function createWorkspaceDiagnostics({ bridge, getOpenTabs, getActivePath, onStatus }) {
   const diskCache = new Map();
-  const typeCache = new Map();
   const versions = new Map();
   const knownFiles = new Set();
-  const metadataFiles = new Set();
-  let typeAssetPaths = [];
-  let typeAssetsLoaded = false;
-  let projectTypePaths = [];
-  let projectTypesLoaded = false;
   let revision = 0;
 
   const options = {
     target: ts.ScriptTarget.ES2022,
-    lib: ["es2022"],
-    module: ts.ModuleKind.NodeNext,
-    moduleResolution: ts.ModuleResolutionKind.NodeNext,
+    module: ts.ModuleKind.NodeNext ?? ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.NodeNext ?? ts.ModuleResolutionKind.Node10,
     strict: true,
     noImplicitAny: false,
     noUnusedLocals: true,
@@ -56,12 +102,11 @@ export function createWorkspaceDiagnostics({ bridge, getOpenTabs, getActivePath,
     allowImportingTsExtensions: true,
     resolveJsonModule: true,
     noEmit: true,
-    noLib: false,
+    noLib: true,
     skipLibCheck: true,
     esModuleInterop: true,
     allowSyntheticDefaultImports: true,
-    types: ["node"],
-    typeRoots: [TYPE_ROOT]
+    types: []
   };
 
   function relativeName(fileName) {
@@ -71,20 +116,12 @@ export function createWorkspaceDiagnostics({ bridge, getOpenTabs, getActivePath,
   function virtualName(relative) {
     return normalize(PROJECT_ROOT + "/" + relative);
   }
-  function loadTypeAsset(assetPath) {
-    if (typeCache.has(assetPath)) return typeCache.get(assetPath);
-    const result = parse(bridge.readTypeFile(assetPath));
-    const content = result.ok && typeof result.content === "string" ? result.content : undefined;
-    typeCache.set(assetPath, content);
-    return content;
-  }
   function loadText(fileName) {
     const name = normalize(fileName);
-    const assetPath = assetPathFor(name);
-    if (assetPath) return loadTypeAsset(assetPath);
-
+    if (name === GLOBALS_FILE) return NODE_GLOBALS;
     const relative = relativeName(name);
     if (!relative || relative.split("/").includes("..")) return undefined;
+
     const open = getOpenTabs().find((tab) => normalize(tab.path) === relative);
     if (open) return String(open.content ?? "");
     if (diskCache.has(name)) return diskCache.get(name);
@@ -94,82 +131,39 @@ export function createWorkspaceDiagnostics({ bridge, getOpenTabs, getActivePath,
     diskCache.set(name, result.content);
     return result.content;
   }
-  function loadTypeIndexes() {
-    if (!typeAssetsLoaded) {
-      typeAssetsLoaded = true;
-      const result = parse(bridge.listTypeFiles());
-      if (result.ok && Array.isArray(result.files)) {
-        typeAssetPaths = result.files.filter((item) => typeof item === "string");
-      }
-    }
-    if (!projectTypesLoaded) {
-      projectTypesLoaded = true;
-      if (typeof bridge.listProjectTypeFiles === "function") {
-        const result = parse(bridge.listProjectTypeFiles());
-        if (result.ok && Array.isArray(result.files)) {
-          projectTypePaths = result.files.filter((item) => typeof item === "string");
-        }
-      }
-    }
-  }
-  function refreshFileNames() {
-    loadTypeIndexes();
-    knownFiles.clear();
-    metadataFiles.clear();
 
-    const project = parse(bridge.listFiles());
-    if (project.ok && Array.isArray(project.files)) {
-      for (const item of project.files) {
+  function refreshFileNames() {
+    knownFiles.clear();
+    const result = parse(bridge.listFiles());
+    if (result.ok && Array.isArray(result.files)) {
+      for (const item of result.files) {
         if (item && !item.isDirectory && isSource(item.path)) knownFiles.add(virtualName(item.path));
       }
     }
     for (const tab of getOpenTabs()) {
       if (isSource(tab.path)) knownFiles.add(virtualName(tab.path));
     }
-    for (const relative of projectTypePaths) {
-      const name = virtualName(relative);
-      if (relative.endsWith(".d.ts")) knownFiles.add(name);
-      if (relative.endsWith("package.json")) metadataFiles.add(name);
-    }
-    for (const assetPath of typeAssetPaths) {
-      const name = virtualPathForAsset(assetPath);
-      if (!name) continue;
-      if (assetPath.endsWith(".d.ts")) knownFiles.add(name);
-      if (assetPath.endsWith("package.json")) metadataFiles.add(name);
-    }
-    knownFiles.add(virtualName("node_modules/@types/node/index.d.ts"));
+    knownFiles.add(GLOBALS_FILE);
   }
-  function allKnownPaths() {
-    return [...knownFiles, ...metadataFiles];
-  }
+
   function directoryExists(directory) {
     const name = normalize(directory).replace(/\/$/, "");
     if (name === PROJECT_ROOT) return true;
     const prefix = name + "/";
-    return allKnownPaths().some((file) => file.startsWith(prefix)) ||
-      loadText(prefix + "package.json") !== undefined;
-  }
-  function getDirectories(directory) {
-    const prefix = normalize(directory).replace(/\/$/, "") + "/";
-    const directories = new Set();
-    for (const file of allKnownPaths()) {
-      if (!file.startsWith(prefix)) continue;
-      const remainder = file.slice(prefix.length);
-      const slash = remainder.indexOf("/");
-      if (slash > 0) directories.add(remainder.slice(0, slash));
-    }
-    return [...directories];
+    for (const file of knownFiles) if (file.startsWith(prefix)) return true;
+    return typeof loadText(prefix + "package.json") === "string";
   }
 
   const moduleHost = {
     fileExists: (fileName) => loadText(fileName) !== undefined,
     readFile: loadText,
     directoryExists,
-    getDirectories,
+    getDirectories: () => [],
     getCurrentDirectory: () => PROJECT_ROOT,
     realpath: normalize,
     useCaseSensitiveFileNames: true
   };
+
   const host = {
     getCompilationSettings: () => options,
     getScriptFileNames: () => [...knownFiles],
@@ -186,17 +180,12 @@ export function createWorkspaceDiagnostics({ bridge, getOpenTabs, getActivePath,
       return content === undefined ? undefined : ts.ScriptSnapshot.fromString(content);
     },
     getCurrentDirectory: () => PROJECT_ROOT,
-    getDefaultLibFileName: () => LIB_ROOT + "/lib.es2022.d.ts",
-    getDefaultLibLocation: () => LIB_ROOT,
-    getTypeRoots: () => [TYPE_ROOT],
+    getDefaultLibFileName: () => GLOBALS_FILE,
     fileExists: moduleHost.fileExists,
     readFile: moduleHost.readFile,
     directoryExists: moduleHost.directoryExists,
     getDirectories: moduleHost.getDirectories,
-    readDirectory(directory) {
-      const prefix = normalize(directory).replace(/\/$/, "") + "/";
-      return allKnownPaths().filter((name) => name.startsWith(prefix));
-    },
+    readDirectory: (directory) => [...knownFiles].filter((name) => name.startsWith(normalize(directory) + "/")),
     realpath: moduleHost.realpath,
     useCaseSensitiveFileNames: () => true,
     getNewLine: () => "\n",
@@ -210,34 +199,30 @@ export function createWorkspaceDiagnostics({ bridge, getOpenTabs, getActivePath,
 
   const service = ts.createLanguageService(host, ts.createDocumentRegistry());
 
-  function syncDocument(state) {
+  return (view) => {
     refreshFileNames();
     const activePath = getActivePath();
-    if (!activePath || !isSource(activePath)) return null;
-    const fileName = virtualName(activePath);
-    const content = state.doc.toString();
-    const tab = getOpenTabs().find((item) => item.path === activePath);
-    if (tab) tab.content = content;
-    diskCache.delete(fileName);
-    return { activePath, fileName, content };
-  }
-
-  const lint = (view) => {
-    const current = syncDocument(view.state);
-    if (!current) {
+    if (!activePath || !isSource(activePath)) {
       onStatus?.({ errors: 0, warnings: 0 });
       return [];
     }
+
+    const fileName = virtualName(activePath);
+    const content = view.state.doc.toString();
+    const tab = getOpenTabs().find((item) => item.path === activePath);
+    if (tab) tab.content = content;
+    diskCache.delete(fileName);
+
     const diagnostics = [
-      ...service.getSyntacticDiagnostics(current.fileName),
-      ...service.getSemanticDiagnostics(current.fileName),
-      ...service.getSuggestionDiagnostics(current.fileName)
+      ...service.getSyntacticDiagnostics(fileName),
+      ...service.getSemanticDiagnostics(fileName),
+      ...service.getSuggestionDiagnostics(fileName)
     ];
     const results = diagnostics
-      .filter((item) => !item.file || normalize(item.file.fileName) === current.fileName)
+      .filter((item) => !item.file || normalize(item.file.fileName) === fileName)
       .map((item) => {
-        const from = Math.max(0, Math.min(current.content.length, item.start ?? 0));
-        const to = Math.max(from, Math.min(current.content.length, from + (item.length ?? 0)));
+        const from = Math.max(0, Math.min(content.length, item.start ?? 0));
+        const to = Math.max(from, Math.min(content.length, from + (item.length ?? 0)));
         return {
           from,
           to,
@@ -252,76 +237,10 @@ export function createWorkspaceDiagnostics({ bridge, getOpenTabs, getActivePath,
           source: "TypeScript TS" + item.code
         };
       });
+
     const errors = results.filter((item) => item.severity === "error").length;
     const warnings = results.length - errors;
     onStatus?.({ errors, warnings });
     return results;
   };
-
-  lint.complete = (context) => {
-    try {
-      const current = syncDocument(context.state);
-      if (!current) return null;
-      const info = service.getCompletionsAtPosition(current.fileName, context.pos, {
-        includeCompletionsWithInsertText: true,
-        includeCompletionsForModuleExports: true,
-        includeCompletionsWithSnippetText: true
-      });
-      if (!info?.entries?.length) return null;
-      const word = context.matchBefore?.(/[\w$]*/);
-      const replacement = info.optionalReplacementSpan;
-      const from = replacement?.start ?? word?.from ?? context.pos;
-      const to = replacement ? replacement.start + replacement.length : context.pos;
-      return {
-        from,
-        to,
-        options: info.entries.slice(0, 120).map((entry) => ({
-          label: entry.name,
-          type: entry.kind || "text",
-          detail: [entry.kind, entry.source].filter(Boolean).join(" · "),
-          apply: entry.insertText || entry.name
-        })),
-        validFor: /^[\w$]*$/
-      };
-    } catch {
-      return null;
-    }
-  };
-
-  lint.hover = (view, position) => {
-    try {
-      const current = syncDocument(view.state);
-      if (!current) return null;
-      const info = service.getQuickInfoAtPosition(current.fileName, position);
-      if (!info) return null;
-      const signature = ts.displayPartsToString(info.displayParts);
-      const documentation = ts.displayPartsToString(info.documentation || []);
-      const tags = (info.tags || []).map((tag) =>
-        (tag.name ? "@" + tag.name + " " : "") + ts.displayPartsToString(tag.text || [])
-      ).filter(Boolean).join("\n");
-      return {
-        pos: info.textSpan.start,
-        end: info.textSpan.start + info.textSpan.length,
-        create() {
-          const dom = document.createElement("div");
-          dom.className = "cm-ts-hover";
-          const heading = document.createElement("div");
-          heading.className = "cm-ts-hover-signature";
-          heading.textContent = signature;
-          dom.append(heading);
-          if (documentation || tags) {
-            const detail = document.createElement("div");
-            detail.className = "cm-ts-hover-documentation";
-            detail.textContent = [documentation, tags].filter(Boolean).join("\n\n");
-            dom.append(detail);
-          }
-          return { dom };
-        }
-      };
-    } catch {
-      return null;
-    }
-  };
-
-  return lint;
 }

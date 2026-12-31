@@ -1,6 +1,7 @@
 import "./styles.css";
 import { lintGutter, linter } from "@codemirror/lint";
 import { createWorkspaceDiagnostics } from "./diagnostics.js";
+import { createCommandHistory, tokenizeTerminalCommand } from "./terminal.js";
 
 import "@fontsource/jetbrains-mono/400.css";
 import "@fontsource/fira-code/400.css";
@@ -37,7 +38,8 @@ import {
   lineNumbers,
   highlightActiveLineGutter,
   keymap,
-  highlightActiveLine
+  highlightActiveLine,
+  hoverTooltip
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 
@@ -63,6 +65,11 @@ const stdinForm = document.querySelector("#stdin-form");
 const stdinInput = document.querySelector("#stdin-input");
 const stdinEofButton = document.querySelector("#stdin-eof-button");
 const stdinSendButton = document.querySelector("#stdin-send-button");
+const terminalButton = document.querySelector("#terminal-button");
+const historyUpButton = document.querySelector("#history-up-button");
+const historyDownButton = document.querySelector("#history-down-button");
+const backgroundButton = document.querySelector("#background-button");
+const terminalHistory = createCommandHistory(getTerminalStorage());
 
 const workspaceLinter = createWorkspaceDiagnostics({
   bridge,
@@ -96,6 +103,8 @@ let nodeRunActive = false;
 let nodeTaskActive = false;
 let nodeRuntimeReady = false;
 let nodePollTimer = null;
+let terminalCwd = "";
+let backgroundModeEnabled = false;
 const MAX_OUTPUT_LINES = 500;
 
 const defaultSettings = {
@@ -809,9 +818,210 @@ function deleteCurrentEntry() {
 }
 
 
+function getTerminalStorage() {
+  try { return window.localStorage; } catch { return null; }
+}
+
 function openOutputPanel() {
   outputPanel.hidden = false;
   outputPanel.scrollIntoView?.({ block: "nearest" });
+}
+
+function openTerminal() {
+  openOutputPanel();
+  stdinInput.focus();
+}
+
+function resizeTerminalInput() {
+  stdinInput.style.height = "auto";
+  stdinInput.style.height = Math.min(stdinInput.scrollHeight, 120) + "px";
+}
+
+function setTerminalInput(value) {
+  stdinInput.value = String(value ?? "");
+  resizeTerminalInput();
+  stdinInput.focus();
+  stdinInput.setSelectionRange(stdinInput.value.length, stdinInput.value.length);
+}
+
+function navigateTerminalHistory(direction) {
+  const value = direction < 0
+    ? terminalHistory.previous(stdinInput.value)
+    : terminalHistory.next();
+  setTerminalInput(value);
+}
+
+function showTerminalError(message) {
+  appendOutput("error", message);
+}
+
+function resolveTerminalPath(value) {
+  const input = String(value || "");
+  const source = input.startsWith("/")
+    ? input.slice(1)
+    : [terminalCwd, input].filter(Boolean).join("/");
+  const parts = [];
+  for (const part of source.split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (!parts.length) throw new Error("The path cannot go above the project root.");
+      parts.pop();
+    } else {
+      parts.push(part);
+    }
+  }
+  return parts.join("/");
+}
+
+function terminalList(path = terminalCwd) {
+  const entries = getWorkspaceItems()
+    .filter((item) => parentPath(item.path) === path)
+    .sort((a, b) => Number(b.isDirectory) - Number(a.isDirectory) || a.name.localeCompare(b.name));
+  if (!entries.length) {
+    appendOutput("info", "Directory is empty.");
+    return;
+  }
+  appendOutput("log", entries.map((item) => item.name + (item.isDirectory ? "/" : "")).join("\n"));
+}
+
+function queueTerminalRun(entry, args = []) {
+  if (!entry || !supportedNodeFile(entry)) {
+    showTerminalError("Usage: run [file.js|file.ts]. Supported: .js, .cjs, .mjs, .ts, .cts, .mts.");
+    return;
+  }
+  if (nodeTaskActive) {
+    showTerminalError("Another Node.js task is already running.");
+    return;
+  }
+  const tab = openTabs.find((item) => item.path === entry);
+  if (tab?.dirty) {
+    if (!saveTab(tab, true)) {
+      showTerminalError("Save the current file before running it.");
+      return;
+    }
+    renderTabs();
+  }
+  setOutputStatus("Starting Node.js");
+  appendOutput("system", "Starting " + entry + "...");
+  sendNodeCommand({ action: "run", entry, args });
+}
+
+function queueTerminalNpm(args) {
+  const operation = String(args.shift() || "run").toLowerCase();
+  if (!["install", "uninstall", "list", "run", "start"].includes(operation)) {
+    showTerminalError("Supported npm operations: install, uninstall, list, run, start.");
+    return;
+  }
+  if (nodeTaskActive) {
+    showTerminalError("Stop the running project before changing npm packages.");
+    return;
+  }
+  sendNodeCommand({ action: "npm", operation, packages: args });
+}
+
+function executeTerminalCommand(source) {
+  let parts;
+  try { parts = tokenizeTerminalCommand(source); }
+  catch (error) { showTerminalError(error.message); return; }
+  if (!parts.length) return;
+
+  const command = parts.shift().toLowerCase();
+  try {
+    switch (command) {
+      case "help":
+        appendOutput("info",
+          "TS Studio terminal commands:\n" +
+          "  help                 Show this help\n" +
+          "  pwd                  Show the project path\n" +
+          "  ls [folder]          List project files\n" +
+          "  cd [folder]          Change project directory\n" +
+          "  cat <file>           Print a text file\n" +
+          "  run [file] [args]    Run a Node.js project file\n" +
+          "  stop                 Stop the running program\n" +
+          "  npm <operation>      install, uninstall, list, run, start\n" +
+          "  clear                Clear terminal output\n" +
+          "While a program is running, input is sent to process.stdin.\n" +
+          "Use :stop, :clear or :help to control the terminal during execution.\n" +
+          "This is a project terminal, not a POSIX shell; pipes and child_process are not available."
+        );
+        break;
+      case "clear":
+        clearOutput();
+        break;
+      case "pwd":
+        appendOutput("log", "/" + terminalCwd);
+        break;
+      case "ls": {
+        const target = parts[0] ? resolveTerminalPath(parts[0]) : terminalCwd;
+        terminalList(target);
+        break;
+      }
+      case "cd": {
+        const target = parts[0] ? resolveTerminalPath(parts[0]) : "";
+        if (target && !getWorkspaceItems().some((item) => item.path === target && item.isDirectory)) {
+          throw new Error("Directory not found: " + target);
+        }
+        terminalCwd = target;
+        appendOutput("info", "Working directory: /" + terminalCwd);
+        break;
+      }
+      case "cat": {
+        if (!parts[0]) throw new Error("Usage: cat <file>");
+        const target = resolveTerminalPath(parts[0]);
+        const result = parseBridgeResult(bridge.readFile(target));
+        if (!result.ok) throw new Error(result.message || "Unable to read " + target);
+        appendOutput("log", result.content || "");
+        break;
+      }
+      case "run": {
+        const target = parts[0] ? resolveTerminalPath(parts.shift()) : activeTab()?.path;
+        if (!target) throw new Error("Open a file or provide a path: run server.js");
+        queueTerminalRun(target, parts);
+        break;
+      }
+      case "stop":
+        if (nodeRunActive) stopExecution();
+        else appendOutput("info", "No Node.js project is running.");
+        break;
+      case "npm":
+        queueTerminalNpm(parts);
+        break;
+      case "background":
+        toggleBackgroundMode(parts[0] !== "off");
+        break;
+      default:
+        throw new Error("Unknown command: " + command + ". Type help to see supported commands.");
+    }
+  } catch (error) {
+    showTerminalError(error.message || String(error));
+  }
+}
+
+function setBackgroundButtonState(enabled) {
+  backgroundModeEnabled = enabled;
+  backgroundButton.textContent = enabled ? "Background ON" : "Background";
+  backgroundButton.setAttribute("aria-pressed", String(enabled));
+  backgroundButton.classList.toggle("is-active", enabled);
+}
+
+function toggleBackgroundMode(enabled = !backgroundModeEnabled) {
+  if (enabled && !nodeRunActive) {
+    showTerminalError("Start a Node.js program before enabling background mode.");
+    return;
+  }
+  if (!nodeBridge || typeof nodeBridge.setBackgroundMode !== "function") {
+    showTerminalError("Android foreground-service support is unavailable in this build.");
+    return;
+  }
+  const result = parseNodeBridge(nodeBridge.setBackgroundMode(Boolean(enabled)));
+  if (!result.ok) {
+    showTerminalError(result.message || "Unable to change background mode.");
+    return;
+  }
+  setBackgroundButtonState(Boolean(enabled));
+  appendOutput("system", enabled
+    ? "Foreground service requested. Keep its notification visible while the backend runs."
+    : "Foreground service stopped. The project process was not stopped.");
 }
 
 function clearOutput() {
@@ -862,6 +1072,8 @@ function syncRunAvailability() {
   stdinInput.disabled = !nodeRunActive;
   stdinSendButton.disabled = !nodeRunActive;
   stdinEofButton.disabled = !nodeRunActive;
+  backgroundButton.disabled = !nodeRunActive;
+  if (!nodeRunActive && backgroundModeEnabled) setBackgroundButtonState(false);
 }
 
 function parseNodeBridge(raw) {
@@ -925,6 +1137,7 @@ function handleNodeEvent(event) {
       stdinInput.disabled = true;
       stdinSendButton.disabled = true;
       stdinEofButton.disabled = true;
+      if (backgroundModeEnabled) toggleBackgroundMode(false);
       setOutputStatus(event.code === 0 ? "Completed" : (event.code === 130 ? "Stopped" : "Exited"));
       appendOutput("system", "Node.js process finished with exit code " + event.code + ".");
       syncRunAvailability();
@@ -1033,13 +1246,25 @@ function stopExecution() {
 
 function sendStdin(event) {
   event?.preventDefault?.();
-  if (!nodeRunActive) return;
   const value = stdinInput.value;
-  if (!value.length) return;
-  if (sendNodeCommand({ action: "stdin", text: value + "\n" })) {
-    stdinInput.value = "";
-    stdinInput.focus();
+  if (!value.trim()) return;
+
+  terminalHistory.push(value);
+  terminalHistory.reset();
+  appendOutput("system", (nodeRunActive ? "stdin > " : "$ ") + value);
+  stdinInput.value = "";
+  resizeTerminalInput();
+
+  if (nodeRunActive && !value.trimStart().startsWith(":")) {
+    const payload = value.endsWith("\n") ? value : value + "\n";
+    sendNodeCommand({ action: "stdin", text: payload });
+    return;
   }
+
+  const command = value.trimStart().startsWith(":")
+    ? value.trimStart().slice(1)
+    : value;
+  executeTerminalCommand(command);
 }
 
 function closeStdin() {
@@ -1049,6 +1274,23 @@ function closeStdin() {
     stdinSendButton.disabled = true;
     stdinEofButton.disabled = true;
     appendOutput("system", "stdin EOF sent.");
+  }
+}
+
+function handleTerminalInputKeydown(event) {
+  if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+    event.preventDefault();
+    sendStdin();
+    return;
+  }
+  if (event.key === "ArrowUp" && !event.shiftKey &&
+      !stdinInput.value.slice(0, stdinInput.selectionStart).includes("\n")) {
+    event.preventDefault();
+    navigateTerminalHistory(-1);
+  } else if (event.key === "ArrowDown" && !event.shiftKey &&
+      !stdinInput.value.slice(stdinInput.selectionEnd).includes("\n")) {
+    event.preventDefault();
+    navigateTerminalHistory(1);
   }
 }
 
@@ -1297,6 +1539,7 @@ function initializeEditor() {
       closeBrackets(),
       lintGutter(),
       linter(workspaceLinter, { delay: 450 }),
+      hoverTooltip(workspaceLinter.hover),
       themeCompartment.of(editorTheme(settings.theme)),
       fontCompartment.of(editorFont(settings.font, settings.fontSize)),
       wrapCompartment.of(settings.lineWrap ? EditorView.lineWrapping : []),
@@ -1304,7 +1547,7 @@ function initializeEditor() {
         activateOnTyping: true,
         maxRenderedOptions: 40,
         defaultKeymap: true,
-        override: [completionSource]
+        override: [workspaceLinter.complete, completionSource]
       }),
       keymap.of([
         ...closeBracketsKeymap,
@@ -1397,7 +1640,13 @@ entryMenuOverlay.addEventListener("click", (event) => {
 runButton.addEventListener("click", runActiveFile);
 stopButton.addEventListener("click", stopExecution);
 document.querySelector("#npm-button").addEventListener("click", manageNpmPackages);
+terminalButton.addEventListener("click", openTerminal);
 stdinForm.addEventListener("submit", sendStdin);
+stdinInput.addEventListener("keydown", handleTerminalInputKeydown);
+stdinInput.addEventListener("input", resizeTerminalInput);
+historyUpButton.addEventListener("click", () => navigateTerminalHistory(-1));
+historyDownButton.addEventListener("click", () => navigateTerminalHistory(1));
+backgroundButton.addEventListener("click", () => toggleBackgroundMode());
 stdinEofButton.addEventListener("click", closeStdin);
 document.querySelector("#clear-output-button").addEventListener("click", clearOutput);
 document.querySelector("#hide-output-button").addEventListener("click", () => {
