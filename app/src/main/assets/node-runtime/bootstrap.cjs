@@ -35,11 +35,20 @@ function readPackage(){
 function tokenizeScript(command){
   const source=String(command||"").trim();
   if(!source)throw Error("This npm script is empty.");
-  if(/[;&|<>]/.test(source)||source.includes(String.fromCharCode(96))||source.includes("\n")||source.includes("\r"))
-    throw Error("This script uses shell operators or redirection. Android's embedded runtime cannot launch shell child processes. Use one Node.js command in package.json.");
-  const tokens=[],pattern=/"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|([^\s]+)/g;
-  let match;
-  while((match=pattern.exec(source))!==null)tokens.push((match[1]??match[2]??match[3]??"").replace(/\\(["'\\])/g,"$1"));
+  const tokens=[];let token="",quote=null,escaped=false,started=false;
+  for(let i=0;i<source.length;i++){
+    const ch=source[i];
+    if(escaped){token+=ch;escaped=false;started=true;continue;}
+    if(ch==="\\"){escaped=true;started=true;continue;}
+    if(quote){if(ch===quote)quote=null;else token+=ch;started=true;continue;}
+    if(ch==="\""||ch==="'"){quote=ch;started=true;continue;}
+    if(/[;&|<>]/.test(ch)||ch===String.fromCharCode(96))throw Error("This script uses shell operators or redirection. Android's embedded runtime runs one Node.js command without a shell.");
+    if(/\s/.test(ch)){if(started){tokens.push(token);token="";started=false;}continue;}
+    token+=ch;started=true;
+  }
+  if(escaped)token+="\\";
+  if(quote)throw Error("This npm script contains an unclosed quote.");
+  if(started)tokens.push(token);
   if(!tokens.length)throw Error("Unable to read the npm script command.");
   return tokens;
 }
@@ -114,7 +123,14 @@ function runProject(command){
   catch(e){emit("run_error",{text:e.message});}
 }
 function stopProject(){
-  if(!activeRun){emit("system",{text:"No project is running."});return;}
+  if(activeNpm){
+    const worker=activeNpm;activeNpm=null;
+    emit("system",{text:"npm operation stopped by the user."});
+    emit("npm_finished",{code:130});
+    worker.terminate().catch(()=>{});
+    return;
+  }
+  if(!activeRun){emit("system",{text:"No Node.js task is running."});return;}
   const worker=activeRun,id=activeRunId;activeRun=null;activeRunId=null;stoppingRunId=id;activeRunIsNpm=false;
   worker.terminate().catch(()=>{});
 }
@@ -156,18 +172,28 @@ function runNpm(command){
   const operation=String(command.operation||""),packages=Array.isArray(command.packages)?command.packages.map(String):[];
   if(operation==="run"||operation==="start"){runNpmScript(operation==="start"?["start",...packages]:packages);return;}
   let args;
-  if(operation==="install"||operation==="uninstall"){
+  const common=["--ignore-scripts","--no-audit","--no-fund","--progress=false"];
+  if(operation==="install"){
+    args=["install",...packages,...common];
+  }else if(operation==="ci"){
+    args=["ci",...common];
+  }else if(operation==="uninstall"){
     if(!packages.length){emit("npm_output",{level:"error",text:"Package name required."});emit("npm_finished",{code:1});return;}
-    args=[operation,...packages,"--ignore-scripts","--no-audit","--no-fund","--progress=false"];
-  }else if(operation==="list")args=["list","--depth=0","--no-audit","--no-fund","--progress=false"];
-  else{emit("npm_output",{level:"error",text:"Unsupported npm operation."});emit("npm_finished",{code:1});return;}
+    args=["uninstall",...packages,...common];
+  }else if(operation==="update"){
+    args=["update",...packages,...common];
+  }else if(operation==="outdated"){
+    args=["outdated",...packages,"--no-audit","--no-fund","--progress=false"];
+  }else if(operation==="list"){
+    args=["list","--depth=0","--no-audit","--no-fund","--progress=false"];
+  }else{emit("npm_output",{level:"error",text:"Unsupported npm operation."});emit("npm_finished",{code:1});return;}
   emit("npm_started",{operation});
   try{activeNpm=new Worker(npmWorker,{workerData:{npmCli,root,args},argv:[npmCli,...args]});}
   catch(e){activeNpm=null;emit("npm_output",{level:"error",text:e.stack||e.message});emit("npm_finished",{code:1});return;}
   const worker=activeNpm;
   worker.on("message",m=>{if(m&&m.type==="output")emit("npm_output",{level:m.level||"log",text:String(m.text||"").slice(0,12000)});});
   worker.on("error",e=>emit("npm_output",{level:"error",text:e.stack||e.message}));
-  worker.on("exit",code=>{if(activeNpm===worker)activeNpm=null;emit("npm_finished",{code:Number(code)||0});});
+  worker.on("exit",code=>{if(activeNpm!==worker)return;activeNpm=null;emit("npm_finished",{code:Number(code)||0});});
 }
 function processCommand(c){
   if(!c||typeof c!=="object")return;
