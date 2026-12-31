@@ -4,7 +4,7 @@
 
 TS Studio is a lightweight Android IDE focused on TypeScript development. The application UI and all in-app messages are English.
 
-## Current release: 0.4.0
+## Current release: 0.5.0
 
 ### Editor
 
@@ -37,38 +37,43 @@ TS Studio is a lightweight Android IDE focused on TypeScript development. The ap
 - Universal APK
 - GitHub Actions workflow for debug builds
 
-### Embedded Node.js runtime (0.4.0)
+### Embedded Node.js runtime (0.5.0)
 
 - Native Node.js 24 runtime (`libnode.so`) embedded in the APK
 - Dedicated Android native thread with a local command/event bridge
 - Node worker thread for each project entry and npm task
 - Node core APIs: `fs`, `path`, `http`, `https`, `crypto`, `process`, `Buffer`, timers and streams
 - CommonJS, ES modules and built-in TypeScript type stripping for `.ts`, `.cts` and `.mts`
-- Bundled npm 11 CLI with `install`, `uninstall` and `list`
-- npm install lifecycle scripts disabled by default for Android compatibility
-- Live console and npm output in the IDE Output panel
+- Bundled npm 11 CLI with `install`, `uninstall`, `list`, and `run`
+- Interactive `process.stdin` line input with an EOF control
+- `npm run` for direct Node.js scripts and installed JavaScript package binaries
+- Live console, stdin, and npm output in the IDE Output panel
+- TypeScript language-service diagnostics while editing, including syntax/type errors and unused-code warnings
+- CodeMirror error underlines, warning underlines, gutter markers, and diagnostic counts
 - Separate 32-bit ARMv7 and 64-bit ARM64 native binaries
 
 TS Studio 0.4.0 embeds the native Node.js runtime (`libnode.so`) from the full `nodejs-mobile` 24.22.1-0 build. Node runs in an Android native thread, and each project entry runs in a Node worker thread. It exposes Node APIs including `fs`, `path`, `http`, `https`, `crypto`, `process` and `Buffer`. Node 24 type stripping is available for supported `.ts`, `.cts` and `.mts` files.
 
-The bundled npm 11 CLI supports `install`, `uninstall` and `list`. Installs use `--ignore-scripts` because Android's embedded Node process cannot spawn arbitrary operating-system child processes. Pure-JavaScript npm packages are the first target; native addons and packages that require lifecycle scripts need prebuilt Android-compatible binaries and separate integration. The runtime requires Android API 24 or later (Android 7.0).
+The bundled npm 11 CLI supports `install`, `uninstall`, `list` and an in-process `run` implementation. `npm run` resolves a single Node.js entry point or an installed JavaScript package binary, runs it in a worker thread and sets common `npm_lifecycle_*` environment variables. The output panel also sends typed lines to `process.stdin` and can close the stream with EOF.
+
+Live editor diagnostics use the TypeScript language service for the current project files and installed declaration files that can be resolved from the workspace. A small Node-global declaration set is included because the mobile runtime does not ship `@types/node` by default. The runtime requires Android API 24 or later (Android 7.0).
 
 ## Platform limitations
 
 - Android 7.0 (API 24) or newer is required by the embedded Node.js mobile build.
 - `child_process.spawn()` and `child_process.fork()` are not supported by this Android embedding.
-- npm lifecycle scripts are disabled during install. Native addons need prebuilt Android binaries and compatible N-API.
+- npm installs use `--ignore-scripts`. `npm run` supports one direct Node command or an installed JavaScript binary; shell chains (`&&`, `;`, pipes, redirects), shell built-ins, and scripts that spawn other processes are not supported.
+- Native addons need prebuilt Android binaries and compatible N-API.
+- The type checker provides TypeScript language-service diagnostics with bundled Node globals, not the full `@types/node` declaration suite.
 - One native Node.js runtime is started per app process; project programs run in worker threads and can be stopped from the IDE.
 - Long-running backend servers may be suspended or terminated when Android backgrounds the app. A foreground-service mode is a future milestone.
 
 ## Planned
 
-- Interactive terminal and stdin
-- Full TypeScript semantic diagnostics and project-aware language services
+- Full terminal history, multiline stdin, and command completion
+- Complete Node.js typings and richer project-wide module resolution
 - Foreground-service mode for long-running backend servers
 - Shared-folder import/export
-
-The first in-app runtime is available in version 0.3.0. Node.js compatibility remains a future milestone.
 
 ## Tech stack
 

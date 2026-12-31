@@ -70,6 +70,23 @@ jobs:
             throw new Error("Node.js worker-thread runtime bootstrap is incomplete.");
           }
           console.log("Verified embedded Node.js bootstrap and project worker.");
+          const diagnosticsPath = path.resolve("src/diagnostics.js");
+          if (!fs.existsSync(diagnosticsPath)) throw new Error("TypeScript diagnostics service is missing.");
+          const diagnosticsCode = fs.readFileSync(diagnosticsPath, "utf8");
+          if (!diagnosticsCode.includes("createLanguageService")) {
+            throw new Error("TypeScript language service was not integrated.");
+          }
+          const mainCode = fs.readFileSync("src/main.js", "utf8");
+          if (!mainCode.includes("linter(workspaceLinter") || !mainCode.includes("sendStdin")) {
+            throw new Error("Editor live diagnostics or stdin controls are missing.");
+          }
+          if (!bootstrap.includes('case "stdin"') || !bootstrap.includes("function runNpmScript")) {
+            throw new Error("Node runtime stdin or npm run bridge is missing.");
+          }
+          console.log("Verified stdin, npm run and live TypeScript diagnostics.");
+          node --check ../app/src/main/assets/node-runtime/bootstrap.cjs
+          node --check ../app/src/main/assets/node-runtime/run-worker.cjs
+          node --check src/diagnostics.js
           NODE
 
       - name: Set up JDK 17
@@ -113,7 +130,7 @@ jobs:
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: ts-studio-v0.4.0-node-runtime-apks
+          name: ts-studio-v0.5.0-interactive-backend-apks
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
