@@ -37,6 +37,7 @@ class MainActivity : Activity() {
     private lateinit var nodeCommands: File
     private lateinit var nodeEvents: File
     private lateinit var nodeStatusFile: File
+    private lateinit var projectStorage: ProjectStorageManager
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,6 +53,9 @@ class MainActivity : Activity() {
         nodeStatusFile = File(nodeIpc, "runtime-status.json")
         if (!nodeEvents.exists()) nodeEvents.createNewFile()
         if (!NodeRuntimeState.started) writeNodeStatus("stopped", "Node.js has not been started.")
+        projectStorage = ProjectStorageManager(this, workspace, { !hasActiveProjectTask() }) { message, success ->
+            notifyWorkspaceChanged(message, success)
+        }
         assetLoader = WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
             .build()
@@ -137,6 +141,42 @@ class MainActivity : Activity() {
 
         setContentView(webView)
         webView.loadUrl("https://appassets.androidplatform.net/assets/editor/index.html")
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (::projectStorage.isInitialized) {
+            projectStorage.handleActivityResult(requestCode, resultCode, data)
+        }
+    }
+
+    private fun hasActiveProjectTask(): Boolean {
+        if (!nodeEvents.isFile) return false
+        var runActive = false
+        var npmActive = false
+        return try {
+            nodeEvents.forEachLine(Charsets.UTF_8) { line ->
+                try {
+                    when (JSONObject(line).optString("type")) {
+                        "run_started" -> runActive = true
+                        "run_finished" -> runActive = false
+                        "npm_started" -> npmActive = true
+                        "npm_finished" -> npmActive = false
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            runActive || npmActive
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun notifyWorkspaceChanged(message: String, success: Boolean) {
+        if (!::webView.isInitialized) return
+        val script = "window.tsStudioWorkspaceChanged && window.tsStudioWorkspaceChanged(" +
+            JSONObject.quote(message) + "," + success + ");"
+        webView.post { webView.evaluateJavascript(script, null) }
     }
 
     private fun createStarterFile() {
@@ -364,10 +404,16 @@ server.listen(port, "0.0.0.0", () => {
                     "stdin_eof" -> enqueueNodeCommand(JSONObject().put("action", "stdin_eof"))
                     "npm" -> {
                         val operation = request.optString("operation")
-                        if (operation !in setOf("install", "uninstall", "list", "run", "start")) {
-                            return JSONObject().put("ok", false).put("message", "Supported npm operations: install, uninstall, list, run, start.").toString()
+                        if (operation !in setOf("install", "ci", "uninstall", "list", "run", "start", "update", "outdated")) {
+                            return JSONObject().put("ok", false).put("message", "Supported npm operations: install, ci, uninstall, list, run, start, update, outdated.").toString()
                         }
                         val packages = request.optJSONArray("packages") ?: JSONArray()
+                        if (packages.length() > 100) {
+                            return JSONObject().put("ok", false).put("message", "Too many npm arguments.").toString()
+                        }
+                        if (operation == "ci" && packages.length() > 0) {
+                            return JSONObject().put("ok", false).put("message", "npm ci does not accept package names here.").toString()
+                        }
                         val validatedPackages = JSONArray()
                         for (index in 0 until packages.length()) {
                             val value = packages.optString(index).trim()
@@ -390,8 +436,8 @@ server.listen(port, "0.0.0.0", () => {
                             }
                             validatedPackages.put(value)
                         }
-                        if (operation in setOf("install", "uninstall") && validatedPackages.length() == 0) {
-                            return JSONObject().put("ok", false).put("message", "Enter at least one npm package name.").toString()
+                        if (operation == "uninstall" && validatedPackages.length() == 0) {
+                            return JSONObject().put("ok", false).put("message", "Enter at least one package to uninstall.").toString()
                         }
                         enqueueNodeCommand(
                             JSONObject()
@@ -499,6 +545,33 @@ server.listen(port, "0.0.0.0", () => {
                     .toString()
             }
         }
+
+        @JavascriptInterface
+        fun importProjectFolder(): String = projectStorage.importProjectFolder()
+
+        @JavascriptInterface
+        fun importProjectZip(): String = projectStorage.importProjectZip()
+
+        @JavascriptInterface
+        fun exportProjectZip(): String = projectStorage.exportProjectZip()
+
+        @JavascriptInterface
+        fun backupProject(): String = projectStorage.backupProject()
+
+        @JavascriptInterface
+        fun restoreBackup(): String = projectStorage.restoreBackup()
+
+        @JavascriptInterface
+        fun linkSharedFolder(): String = projectStorage.linkSharedFolder()
+
+        @JavascriptInterface
+        fun importFromSharedFolder(): String = projectStorage.importFromSharedFolder()
+
+        @JavascriptInterface
+        fun exportToSharedFolder(): String = projectStorage.exportToSharedFolder()
+
+        @JavascriptInterface
+        fun sharedFolderStatus(): String = projectStorage.sharedFolderStatus()
     }
 
     private fun resolveSafeFile(relativePath: String): File? {
@@ -512,14 +585,19 @@ server.listen(port, "0.0.0.0", () => {
         }
 
         val segments = relativePath.split("/")
-        if (segments.any { it.isBlank() || it == "." || it == ".." }) {
+        if (segments.any {
+                it.isBlank() || it == "." || it == ".." || it.length > 255 ||
+                    it.any { character -> character.code < 32 || character.code == 127 }
+            }) {
             return null
         }
 
         return try {
             val root = workspace.canonicalFile
             val candidate = File(root, relativePath).canonicalFile
-            if (candidate.path.startsWith(root.path + File.separator)) candidate else null
+            if (candidate.path != root.path &&
+                candidate.path.startsWith(root.path + File.separator)
+            ) candidate else null
         } catch (_: Exception) {
             null
         }
@@ -540,12 +618,13 @@ server.listen(port, "0.0.0.0", () => {
         fun listFiles(): String {
             val result = JSONArray()
 
+            val workspaceRoot = workspace.canonicalFile
             fun visit(directory: File, parent: String, depth: Int) {
                 if (depth > MAX_TREE_DEPTH || result.length() >= MAX_TREE_ITEMS) return
 
                 val children = directory.listFiles()
                     ?.filter {
-                        !it.name.startsWith(".") &&
+                        it.name != ".git" &&
                             it.name != "node_modules" &&
                             it.name != ".tsstudio"
                     }
@@ -557,6 +636,8 @@ server.listen(port, "0.0.0.0", () => {
 
                 for (child in children) {
                     if (result.length() >= MAX_TREE_ITEMS) break
+                    val canonical = try { child.canonicalFile } catch (_: Exception) { continue }
+                    if (!canonical.path.startsWith(workspaceRoot.path + File.separator)) continue
 
                     val relative = if (parent.isEmpty()) {
                         child.name
@@ -684,16 +765,30 @@ server.listen(port, "0.0.0.0", () => {
             }
 
             return try {
-                file.parentFile?.mkdirs()
-                val temporary = File(file.parentFile, file.name + ".tmp")
-                temporary.writeText(content, Charsets.UTF_8)
-
-                if (file.exists() && !file.delete()) {
-                    temporary.delete()
-                    return response(false, "Unable to replace the existing file.")
+                val parent = file.parentFile ?: return response(false, "Invalid file location.")
+                if (!parent.exists() && !parent.mkdirs()) {
+                    return response(false, "Unable to create the parent folder.")
+                }
+                val bytes = content.toByteArray(Charsets.UTF_8)
+                val temporary = File(parent, "." + file.name + ".tmp-" + System.nanoTime())
+                FileOutputStream(temporary).use { output ->
+                    output.write(bytes)
+                    output.fd.sync()
                 }
 
-                if (!temporary.renameTo(file)) {
+                if (file.exists()) {
+                    val backup = File(parent, "." + file.name + ".bak-" + System.nanoTime())
+                    if (!file.renameTo(backup)) {
+                        temporary.delete()
+                        return response(false, "Unable to safely replace the existing file.")
+                    }
+                    if (!temporary.renameTo(file)) {
+                        backup.renameTo(file)
+                        temporary.delete()
+                        return response(false, "Unable to save the file.")
+                    }
+                    backup.delete()
+                } else if (!temporary.renameTo(file)) {
                     temporary.delete()
                     return response(false, "Unable to save the file.")
                 }
