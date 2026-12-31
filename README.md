@@ -4,7 +4,7 @@
 
 TS Studio is a lightweight Android IDE focused on TypeScript development. The application UI and all in-app messages are English.
 
-## Current release: 0.6.0
+## Current release: 0.7.0
 
 ### Editor
 
@@ -29,6 +29,19 @@ TS Studio is a lightweight Android IDE focused on TypeScript development. The ap
 - Mobile explorer drawer optimized for narrow screens
 - Files remain in the app-private workspace and are not uploaded
 
+### Project transfer and backups (0.7.0)
+
+- Import a complete project folder or ZIP archive through Android Storage Access Framework (SAF)
+- Export project ZIP files and create or restore backups in a user-selected location
+- Link a shared folder and persist its read/write permission across app restarts
+- Manually import from and export to the linked shared folder
+- Imports are staged before activation while preserving the workspace directory used by Node.js
+- ZIP extraction rejects absolute paths, traversal segments, duplicate files and unsafe names
+- Transfers are streamed with limits of 128 MB per file, 512 MB total and 30,000 entries
+- node_modules, .git and .tsstudio are excluded; run npm install or npm ci after importing when required
+
+Shared-folder access synchronizes copies between the selected Android document folder and the app-private Node.js workspace. It is not a direct filesystem mount. Export updates matching files and folders but does not delete unrelated content already present in the shared folder.
+
 ### Android builds
 
 - Kotlin Android host
@@ -44,7 +57,7 @@ TS Studio is a lightweight Android IDE focused on TypeScript development. The ap
 - Node worker thread for each project entry and npm task
 - Node core APIs: `fs`, `path`, `http`, `https`, `crypto`, `process`, `Buffer`, timers and streams
 - CommonJS, ES modules and built-in TypeScript type stripping for `.ts`, `.cts` and `.mts`
-- Bundled npm 11 CLI with `install`, `uninstall`, `list`, and `run`
+- Bundled npm 11 CLI (install, ci, uninstall, list, run, start, update and outdated) with `install`, `uninstall`, `list`, and `run`
 - Interactive project terminal with persistent command history (last 100 entries), quoted arguments, and multiline input
 - Built-in commands: `help`, `pwd`, `ls`, `cd`, `cat`, `run`, `stop`, and `npm`
 - Multiline `process.stdin` input: Enter adds a line and Ctrl+Enter sends the buffer; EOF closes stdin
@@ -58,7 +71,7 @@ TS Studio is a lightweight Android IDE focused on TypeScript development. The ap
 
 TS Studio 0.6.0 embeds the native Node.js runtime (`libnode.so`) from the full `nodejs-mobile` 24.22.1-0 build. Node runs in an Android native thread, and each project entry runs in a Node worker thread. It exposes Node APIs including `fs`, `path`, `http`, `https`, `crypto`, `process` and `Buffer`. Node 24 type stripping is available for supported `.ts`, `.cts` and `.mts` files.
 
-The bundled npm 11 CLI supports `install`, `uninstall`, `list` and an in-process `run` implementation. `npm run` resolves a single Node.js entry point or an installed JavaScript package binary, runs it in a worker thread and sets common `npm_lifecycle_*` environment variables. The output panel also sends typed lines to `process.stdin` and can close the stream with EOF.
+The bundled npm 11 CLI supports install, ci, uninstall, list, run, start, update and outdated. Install operations keep lifecycle scripts disabled for safety; packages requiring native build scripts need a compatible prebuilt Android binary. `npm run` resolves a single Node.js entry point or an installed JavaScript package binary, runs it in a worker thread and sets common `npm_lifecycle_*` environment variables. The output panel also sends typed lines to `process.stdin` and can close the stream with EOF.
 
 Live diagnostics and IntelliSense use the TypeScript language service, the official `@types/node` 24.19.5 declarations matching the embedded Node.js 24 runtime, and bundled TypeScript standard-library files. Installed project declaration files are indexed from `node_modules`; completions and hover information come from the TypeScript language service.
 
@@ -73,13 +86,14 @@ The runtime requires Android API 24 or later (Android 7.0).
 - Android 7.0 (API 24) or newer is required by the embedded Node.js mobile build.
 - `child_process.spawn()` and `child_process.fork()` are not supported by this Android embedding.
 - npm installs use `--ignore-scripts`. `npm run` supports one direct Node command or an installed JavaScript binary; shell chains (`&&`, `;`, pipes, redirects), shell built-ins, and scripts that spawn other processes are not supported.
+- Project import/export and backups are limited to 128 MB per file, 512 MB total and 30,000 entries. node_modules, .git and .tsstudio are excluded from ZIP and shared-folder transfers.
 - Native addons need prebuilt Android binaries and compatible N-API.
 - Foreground-service mode is best-effort Android process protection, not a replacement for server hosting or an uptime guarantee.
 - Special-use foreground-service declarations are subject to Android and Google Play policy review.
 
 ## Planned
 
-- Shared-folder import/export
+- Git integration and repository history
 
 ## Tech stack
 
