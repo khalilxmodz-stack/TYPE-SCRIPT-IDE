@@ -116,7 +116,7 @@ function queryCompletion(snippet) {
   });
 }
 
-const completionW = queryCompletion("w");
+const completionW = queryCompletion("");
 assert.ok(
   completionW?.options?.some((item) => item.label === "writeHead"),
   "TypeScript IntelliSense should suggest ServerResponse.writeHead. Received: " +
