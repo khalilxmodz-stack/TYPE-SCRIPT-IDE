@@ -458,6 +458,7 @@ class ProjectStorageManager(
         if (!backup.mkdirs()) throw IOException("Unable to create a temporary workspace backup.")
 
         val movedOld = mutableListOf<File>()
+        var oldWorkspaceStaged = false
         try {
             for (old in workspace.listFiles() ?: emptyArray()) {
                 val saved = File(backup, old.name)
@@ -466,6 +467,7 @@ class ProjectStorageManager(
                 }
                 movedOld.add(saved)
             }
+            oldWorkspaceStaged = true
 
             for (incoming in staging.listFiles() ?: emptyArray()) {
                 val destination = File(workspace, incoming.name)
@@ -474,8 +476,10 @@ class ProjectStorageManager(
                 }
             }
         } catch (error: Exception) {
-            for (current in workspace.listFiles() ?: emptyArray()) {
-                current.deleteRecursively()
+            if (oldWorkspaceStaged) {
+                for (current in workspace.listFiles() ?: emptyArray()) {
+                    current.deleteRecursively()
+                }
             }
             for (saved in movedOld) {
                 saved.renameTo(File(workspace, saved.name))
