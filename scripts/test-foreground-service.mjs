@@ -18,6 +18,7 @@ assert.ok(manifest.includes("android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"));
 assert.ok(manifest.includes(".NodeRuntimeService"));
 assert.ok(service.includes("START_NOT_STICKY"));
 assert.ok(service.includes("ACTION_STOP"));
+assert.ok(service.includes("handler.post(runtimeObserver)"), "The notification stop action should keep the service foreground until the worker exits.");
 assert.ok(service.includes("run_finished"));
 assert.ok(activity.includes("fun setBackgroundMode(enabled: Boolean)"));
 console.log("PASS: Android foreground-service declaration, stop action and runtime completion handling are present.");

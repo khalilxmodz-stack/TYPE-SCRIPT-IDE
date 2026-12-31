@@ -74,8 +74,6 @@ The runtime requires Android API 24 or later (Android 7.0).
 - `child_process.spawn()` and `child_process.fork()` are not supported by this Android embedding.
 - npm installs use `--ignore-scripts`. `npm run` supports one direct Node command or an installed JavaScript binary; shell chains (`&&`, `;`, pipes, redirects), shell built-ins, and scripts that spawn other processes are not supported.
 - Native addons need prebuilt Android binaries and compatible N-API.
-- `child_process.spawn()` and `child_process.fork()` remain unsupported by the Android Node.js embedding; npm lifecycle scripts still run with `--ignore-scripts`.
-- `npm run` supports one direct Node.js command or an installed JavaScript package binary, not arbitrary shell command chains.
 - Foreground-service mode is best-effort Android process protection, not a replacement for server hosting or an uptime guarantee.
 - Special-use foreground-service declarations are subject to Android and Google Play policy review.
 

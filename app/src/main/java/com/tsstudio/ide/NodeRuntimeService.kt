@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicLong
 class NodeRuntimeService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var eventCursor = 0L
+    private var stopRequested = false
     private val stopSequence = AtomicLong(0L)
 
     private val runtimeObserver = object : Runnable {
@@ -39,10 +40,10 @@ class NodeRuntimeService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            enqueueStopCommand()
+            if (!stopRequested) enqueueStopCommand()
+            stopRequested = true
             handler.removeCallbacks(runtimeObserver)
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            handler.post(runtimeObserver)
             return START_NOT_STICKY
         }
 
