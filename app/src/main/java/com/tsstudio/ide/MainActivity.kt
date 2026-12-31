@@ -1,9 +1,13 @@
 package com.tsstudio.ide
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.webkit.JavascriptInterface
 import android.webkit.JsPromptResult
@@ -47,7 +51,7 @@ class MainActivity : Activity() {
         nodeEvents = File(nodeIpc, "events.ndjson")
         nodeStatusFile = File(nodeIpc, "runtime-status.json")
         if (!nodeEvents.exists()) nodeEvents.createNewFile()
-        writeNodeStatus("stopped", "Node.js has not been started.")
+        if (!NodeRuntimeState.started) writeNodeStatus("stopped", "Node.js has not been started.")
         assetLoader = WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
             .build()
@@ -406,6 +410,40 @@ server.listen(port, "0.0.0.0", () => {
         }
 
         @JavascriptInterface
+        fun setBackgroundMode(enabled: Boolean): String {
+            return try {
+                if (enabled) {
+                    if (!NodeRuntimeState.started) {
+                        return JSONObject().put("ok", false)
+                            .put("message", "Start a Node.js project before enabling background mode.").toString()
+                    }
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        runOnUiThread {
+                            requestPermissions(
+                                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                                REQUEST_NOTIFICATION_PERMISSION
+                            )
+                        }
+                        return JSONObject().put("ok", false)
+                            .put("message", "Allow notifications, then tap Background again to keep the server visible.").toString()
+                    }
+                    val intent = Intent(this@MainActivity, NodeRuntimeService::class.java)
+                        .setAction(NodeRuntimeService.ACTION_START)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent)
+                    else startService(intent)
+                    JSONObject().put("ok", true).put("message", "Foreground service started.").toString()
+                } else {
+                    stopService(Intent(this@MainActivity, NodeRuntimeService::class.java))
+                    JSONObject().put("ok", true).put("message", "Foreground service stopped.").toString()
+                }
+            } catch (error: Exception) {
+                JSONObject().put("ok", false)
+                    .put("message", error.message ?: "Unable to change foreground-service mode.").toString()
+            }
+        }
+        @JavascriptInterface
         fun pollEvents(cursor: Long): String {
             return try {
                 val events = JSONArray()
@@ -544,6 +582,81 @@ server.listen(port, "0.0.0.0", () => {
         }
 
         @JavascriptInterface
+        fun listTypeFiles(): String {
+            return try {
+                val result = JSONArray()
+                val root = "editor/types"
+                fun visit(directory: String, depth: Int) {
+                    if (depth > 16 || result.length() >= 12000) return
+                    val children = assets.list(directory) ?: return
+                    for (child in children) {
+                        if (result.length() >= 12000) break
+                        val path = "$directory/$child"
+                        val nested = assets.list(path)
+                        if (!nested.isNullOrEmpty()) visit(path, depth + 1)
+                        else if (child.endsWith(".d.ts") || child == "package.json") {
+                            result.put(path.removePrefix(root + "/"))
+                        }
+                    }
+                }
+                visit(root, 0)
+                JSONObject().put("ok", true).put("files", result).toString()
+            } catch (error: Exception) {
+                JSONObject().put("ok", false)
+                    .put("message", error.message ?: "Unable to list bundled type declarations.").toString()
+            }
+        }
+
+        @JavascriptInterface
+        fun readTypeFile(relativePath: String): String {
+            val segments = relativePath.split("/")
+            if (
+                relativePath.length > MAX_PATH_LENGTH ||
+                relativePath.startsWith("/") ||
+                relativePath.contains('\\\\') ||
+                segments.any { it.isBlank() || it == "." || it == ".." } ||
+                !(relativePath.startsWith("node/") || relativePath.startsWith("undici-types/") || relativePath.startsWith("lib/"))
+            ) return response(false, "Invalid bundled type path.")
+            return try {
+                val bytes = assets.open("editor/types/$relativePath").use { it.readBytes() }
+                if (bytes.size > MAX_FILE_BYTES) response(false, "This type declaration exceeds the 2 MB limit.")
+                else response(true, content = String(bytes, Charsets.UTF_8))
+            } catch (_: Exception) {
+                response(false, "Bundled type declaration not found: $relativePath")
+            }
+        }
+
+        @JavascriptInterface
+        fun listProjectTypeFiles(): String {
+            return try {
+                val result = JSONArray()
+                val modules = File(workspace, "node_modules")
+                val root = modules.canonicalFile
+                var visited = 0
+                fun visit(directory: File, relative: String, depth: Int) {
+                    if (depth > 24 || result.length() >= 8000 || visited >= 50000) return
+                    val children = directory.listFiles()?.sortedBy { it.name } ?: return
+                    for (child in children) {
+                        if (result.length() >= 8000 || visited >= 50000) break
+                        visited += 1
+                        val canonical = try { child.canonicalFile } catch (_: Exception) { continue }
+                        if (!canonical.path.startsWith(root.path + File.separator)) continue
+                        val childRelative = if (relative.isEmpty()) child.name else relative + "/" + child.name
+                        if (child.isDirectory) {
+                            if (!child.name.startsWith(".") && child.name != ".bin") visit(child, childRelative, depth + 1)
+                        } else if (child.name == "package.json" || child.name.endsWith(".d.ts")) {
+                            result.put(childRelative)
+                        }
+                    }
+                }
+                if (modules.isDirectory) visit(modules, "node_modules", 0)
+                JSONObject().put("ok", true).put("files", result).toString()
+            } catch (error: Exception) {
+                JSONObject().put("ok", false)
+                    .put("message", error.message ?: "Unable to index installed TypeScript declarations.").toString()
+            }
+        }
+        @JavascriptInterface
         fun readFile(relativePath: String): String {
             val file = resolveSafeFile(relativePath)
                 ?: return response(false, "Invalid file path.")
@@ -670,6 +783,7 @@ server.listen(port, "0.0.0.0", () => {
     }
 
     companion object {
+        private const val REQUEST_NOTIFICATION_PERMISSION = 4103
         private const val MAX_FILE_BYTES = 2 * 1024 * 1024
         private const val MAX_PATH_LENGTH = 512
         private const val MAX_TREE_DEPTH = 16

@@ -482,12 +482,12 @@ button:focus-visible, select:focus-visible, input:focus-visible {
   padding: 5px 10px; border-top: 1px solid var(--border-color); background: var(--editor-bg);
 }
 .stdin-prompt { color: var(--accent-color); font: 700 11px var(--editor-font); flex: 0 0 auto; }
-.stdin-form textarea {
+.stdin-form input {
   min-width: 0; flex: 1; height: 30px; border: 1px solid var(--border-color); border-radius: 6px;
   background: var(--panel-bg); color: var(--text-color); padding: 0 9px; font: 11px var(--editor-font); outline: none;
 }
-.stdin-form textarea:focus { border-color: var(--accent-color); }
-.stdin-form textarea:disabled { opacity: .5; }
+.stdin-form input:focus { border-color: var(--accent-color); }
+.stdin-form input:disabled { opacity: .5; }
 .stdin-send, .stdin-eof {
   min-height: 29px; padding: 0 9px; border: 1px solid var(--border-color); border-radius: 6px;
   color: var(--text-color); background: var(--panel-bg); font-size: 10px;
@@ -503,80 +503,7 @@ button:focus-visible, select:focus-visible, input:focus-visible {
 .cm-tooltip-lint { font-family: Inter, Roboto, sans-serif; }
 @media (max-width: 700px) {
   .stdin-form { min-height: 38px; gap: 5px; padding: 4px 7px; }
-  .stdin-form textarea { height: 28px; font-size: 10px; }
+  .stdin-form input { height: 28px; font-size: 10px; }
   .stdin-send, .stdin-eof { min-height: 27px; padding: 0 7px; }
   .diagnostics-status { font-size: 9px; }
-}
-
-
-/* Project terminal, interactive stdin and TypeScript quick information */
-.terminal-button {
-  color: var(--accent-color);
-  font-family: var(--editor-font);
-  font-weight: 800;
-}
-.terminal-action, .terminal-history-button {
-  min-height: 28px;
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
-  background: var(--panel-bg);
-  color: var(--muted-color);
-  padding: 0 8px;
-  font-size: 10px;
-}
-.terminal-action.is-active {
-  color: #fff;
-  border-color: #3b9c6b;
-  background: #24563f;
-}
-.terminal-action:disabled, .terminal-history-button:disabled { opacity: .4; }
-.stdin-form {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
-  gap: 6px 8px;
-  padding: 7px 10px 6px;
-}
-.stdin-form textarea {
-  width: 100%;
-  min-width: 0;
-  min-height: 42px;
-  max-height: 120px;
-  resize: vertical;
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
-  background: var(--panel-bg);
-  color: var(--text-color);
-  padding: 7px 9px;
-  font: 11px/1.5 var(--editor-font);
-  outline: none;
-  white-space: pre;
-  overflow: auto;
-}
-.stdin-form textarea:focus { border-color: var(--accent-color); }
-.stdin-form textarea:disabled { opacity: .5; }
-.terminal-input-actions {
-  grid-column: 2;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 5px;
-}
-.terminal-help {
-  grid-column: 2;
-  color: var(--muted-color);
-  font: 9px Inter, Roboto, sans-serif;
-}
-.cm-ts-hover {
-  max-width: min(420px, 85vw);
-  padding: 8px 10px;
-  color: var(--text-color);
-  font: 11px/1.5 var(--editor-font);
-}
-.cm-ts-hover-signature { color: var(--accent-color); white-space: pre-wrap; }
-.cm-ts-hover-documentation {
-  margin-top: 6px;
-  color: var(--muted-color);
-  white-space: pre-wrap;
-  font: 10px/1.5 Inter, Roboto, sans-serif;
 }

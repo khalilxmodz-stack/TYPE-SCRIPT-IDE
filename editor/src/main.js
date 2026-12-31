@@ -1069,8 +1069,8 @@ function syncRunAvailability() {
   runButton.disabled = !tab || !supportedNodeFile(tab.path) || nodeTaskActive;
   stopButton.hidden = !nodeRunActive;
   stopButton.disabled = !nodeRunActive;
-  stdinInput.disabled = !nodeRunActive;
-  stdinSendButton.disabled = !nodeRunActive;
+  stdinInput.disabled = false;
+  stdinSendButton.disabled = false;
   stdinEofButton.disabled = !nodeRunActive;
   backgroundButton.disabled = !nodeRunActive;
   if (!nodeRunActive && backgroundModeEnabled) setBackgroundButtonState(false);
