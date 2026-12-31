@@ -170,6 +170,29 @@
           <button id="cancel-entry-menu-button" class="secondary-button full-button">Cancel</button>
         </section>
       </div>
+
+      <div id="project-actions-overlay" class="modal-backdrop" aria-hidden="true">
+        <section class="entry-menu project-actions" role="dialog" aria-modal="true" aria-labelledby="project-actions-title">
+          <div class="modal-header">
+            <div>
+              <span class="modal-eyebrow">WORKSPACE</span>
+              <h2 id="project-actions-title">Project Actions</h2>
+              <p id="project-actions-status">Checking shared-folder access…</p>
+            </div>
+            <button id="close-project-actions-button" class="modal-close" aria-label="Close project actions">×</button>
+          </div>
+          <button class="menu-action" data-project-method="importProjectFolder" data-replaces-workspace="true">📂 <span>Import project folder</span></button>
+          <button class="menu-action" data-project-method="importProjectZip" data-replaces-workspace="true">📦 <span>Import project ZIP</span></button>
+          <button class="menu-action" data-project-method="exportProjectZip">↗ <span>Export project ZIP</span></button>
+          <button class="menu-action" data-project-method="backupProject">▣ <span>Create project backup</span></button>
+          <button class="menu-action" data-project-method="restoreBackup" data-replaces-workspace="true">↶ <span>Restore project backup</span></button>
+          <button class="menu-action" data-project-method="linkSharedFolder" data-replaces-workspace="true">🔗 <span>Link shared folder</span></button>
+          <button class="menu-action" data-project-method="importFromSharedFolder" data-replaces-workspace="true">⇣ <span>Import from shared folder</span></button>
+          <button class="menu-action" data-project-method="exportToSharedFolder">⇡ <span>Export to shared folder</span></button>
+          <p class="project-action-note">Transfers are streamed with path and size checks. node_modules and .git are excluded; run npm install or npm ci after importing when needed.</p>
+          <button id="cancel-project-actions-button" class="secondary-button full-button">Close</button>
+        </section>
+      </div>
     </div>
     <script type="module" src="./src/main.js"></script>
   </body>
