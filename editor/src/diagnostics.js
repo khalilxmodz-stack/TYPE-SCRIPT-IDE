@@ -29,7 +29,7 @@ function virtualPathForAsset(assetPath) {
   return null;
 }
 
-export function createWorkspaceDiagnostics({ bridge, getOpenTabs, getActivePath, onStatus }) {
+export function createWorkspaceDiagnostics({ bridge, getOpenTabs, getActivePath, onStatus, onDebug }) {
   const diskCache = new Map();
   const typeCache = new Map();
   const versions = new Map();
@@ -279,12 +279,18 @@ export function createWorkspaceDiagnostics({ bridge, getOpenTabs, getActivePath,
   function memberCompletionFromTypeChecker(current, context) {
     const beforeCursor = current.content.slice(0, context.pos);
     const match = /([A-Za-z_$][\w$]*)\.([A-Za-z_$]*)$/.exec(beforeCursor);
-    if (!match) return null;
+    if (!match) {
+      onDebug?.("no-member-access", beforeCursor.slice(-80));
+      return null;
+    }
 
     try {
       const program = service.getProgram();
       const sourceFile = program?.getSourceFile(current.fileName);
-      if (!program || !sourceFile) return null;
+      if (!program || !sourceFile) {
+        onDebug?.("missing-program-or-source", { program: Boolean(program), sourceFile: Boolean(sourceFile), fileName: current.fileName });
+        return null;
+      }
 
       const expressionName = match[1];
       const typedPrefix = match[2];
@@ -303,12 +309,18 @@ export function createWorkspaceDiagnostics({ bridge, getOpenTabs, getActivePath,
         ts.forEachChild(node, findExpression);
       };
       findExpression(sourceFile);
-      if (!expressionNode) return null;
+      if (!expressionNode) {
+        onDebug?.("expression-not-found", { expressionName, expressionStart, sourceFileText: sourceFile.text.slice(Math.max(0, expressionStart - 30), expressionStart + 60) });
+        return null;
+      }
 
       const checker = program.getTypeChecker();
       const type = checker.getTypeAtLocation(expressionNode);
       const properties = checker.getPropertiesOfType(type);
-      if (!properties.length) return null;
+      if (!properties.length) {
+        onDebug?.("no-type-properties", { type: checker.typeToString(type), flags: type.flags, expressionName });
+        return null;
+      }
 
       const options = properties
         .filter((property) => property.getName().startsWith(typedPrefix))
@@ -325,15 +337,20 @@ export function createWorkspaceDiagnostics({ bridge, getOpenTabs, getActivePath,
             apply: property.getName()
           };
         });
-      if (!options.length) return null;
+      if (!options.length) {
+        onDebug?.("no-filtered-properties", { typedPrefix, totalProperties: properties.length, names: properties.slice(0, 30).map((p) => p.getName()) });
+        return null;
+      }
 
+      onDebug?.("type-checker-completions", { totalProperties: properties.length, shown: options.length });
       return {
         from: context.pos - typedPrefix.length,
         to: context.pos,
         options,
         validFor: /^[\w$]*$/
       };
-    } catch {
+    } catch (error) {
+      onDebug?.("type-checker-error", error?.stack || String(error));
       return null;
     }
   }
@@ -350,6 +367,7 @@ export function createWorkspaceDiagnostics({ bridge, getOpenTabs, getActivePath,
         includeCompletionsWithSnippetText: true
       });
       if (info?.entries?.length) {
+        onDebug?.("language-service-completions", info.entries.length);
         const word = context.matchBefore?.(/[\w$]*/);
         const replacement = info.optionalReplacementSpan;
         const from = replacement?.start ?? word?.from ?? context.pos;
@@ -366,8 +384,10 @@ export function createWorkspaceDiagnostics({ bridge, getOpenTabs, getActivePath,
           validFor: /^[\w$]*$/
         };
       }
+      onDebug?.("language-service-empty", { fileName: current.fileName, position: context.pos, triggerCharacter });
       return memberCompletionFromTypeChecker(current, context);
-    } catch {
+    } catch (error) {
+      onDebug?.("completion-error", error?.stack || String(error));
       return null;
     }
   };

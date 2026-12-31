@@ -63,11 +63,13 @@ const bridge = {
 
 const tabs = [{ path: "main.ts", content: source, dirty: false }];
 let reportedStatus = null;
+const completionDebug = [];
 const lint = createWorkspaceDiagnostics({
   bridge,
   getOpenTabs: () => tabs,
   getActivePath: () => "main.ts",
-  onStatus: (status) => { reportedStatus = status; }
+  onStatus: (status) => { reportedStatus = status; },
+  onDebug: (kind, detail) => completionDebug.push({ kind, detail })
 });
 
 const diagnostics = lint({
@@ -121,7 +123,8 @@ const completionW = queryCompletion("");
 assert.ok(
   completionW?.options?.some((item) => item.label === "writeHead"),
   "TypeScript IntelliSense should suggest ServerResponse.writeHead. Received: " +
-    (completionW?.options?.map((item) => item.label).slice(0, 30).join(", ") || "no completions")
+    (completionW?.options?.map((item) => item.label).slice(0, 30).join(", ") || "no completions") +
+    " Debug: " + JSON.stringify(completionDebug.slice(-10))
 );
 
 const completionE = queryCompletion("e");
