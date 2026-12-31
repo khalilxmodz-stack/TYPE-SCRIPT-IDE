@@ -106,6 +106,9 @@ jobs:
       - name: Prepare embedded Node.js runtime
         run: bash scripts/prepare-node-runtime.sh
 
+      - name: Test Node.js stdin and npm run bridge
+        run: node scripts/test-node-runtime-host.mjs
+
       - name: Verify Node.js native runtime bundle
         run: |
           test -s app/src/main/jniLibs/armeabi-v7a/libnode.so

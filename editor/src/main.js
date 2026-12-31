@@ -1054,8 +1054,8 @@ function closeStdin() {
 
 function manageNpmPackages() {
   const value = window.prompt(
-    "Enter an npm command: install express, uninstall express, or list",
-    "install express"
+    "Try: install express, uninstall express, list, run dev, or start",
+    "run start"
   );
   if (value === null) return;
 
