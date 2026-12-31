@@ -30,6 +30,10 @@ jobs:
           npm install --no-audit --no-fund
           npm run build
 
+      - name: Test live TypeScript diagnostics
+        working-directory: editor
+        run: node ../scripts/test-editor-diagnostics.mjs
+
       - name: Verify editor CSS bundle
         working-directory: editor
         run: |
