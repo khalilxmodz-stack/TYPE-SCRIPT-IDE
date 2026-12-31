@@ -128,7 +128,43 @@ try {
     "npm run to finish successfully"
   );
 
-  console.log("PASS: process.stdin accepts input and npm run executes package scripts.");
+  // These npm commands must be accepted even when no package names are supplied.
+  for (const operation of ["install", "ci", "update", "outdated"]) {
+    const requestedAt = Date.now();
+    await queue({ action: "npm", operation, packages: [] });
+    await waitForEvent(
+      (event) => event.type === "npm_started" &&
+        event.operation === operation && event.timestamp >= requestedAt,
+      "npm " + operation + " to start"
+    );
+    await waitForEvent(
+      (event) => event.type === "npm_finished" && event.timestamp >= requestedAt,
+      "npm " + operation + " to finish"
+    );
+  }
+
+  // A long-running npm worker must be terminated and must produce one stop result.
+  await fs.writeFile(npmCli, [
+    'const gate = new Int32Array(new SharedArrayBuffer(4));',
+    'Atomics.wait(gate, 0, 0, 15000);',
+    ''
+  ].join("\\n"));
+  const stopRequestedAt = Date.now();
+  await queue({ action: "npm", operation: "install", packages: [] });
+  await waitForEvent(
+    (event) => event.type === "npm_started" &&
+      event.operation === "install" && event.timestamp >= stopRequestedAt,
+    "long-running npm install to start"
+  );
+  await queue({ action: "stop" });
+  const stopped = await waitForEvent(
+    (event) => event.type === "npm_finished" &&
+      event.code === 130 && event.timestamp >= stopRequestedAt,
+    "npm worker to stop with code 130"
+  );
+  assert.equal(stopped.code, 130);
+
+  console.log("PASS: process.stdin, npm run, npm install/ci/update/outdated and npm worker cancellation.");
 } finally {
   child.kill("SIGTERM");
   await new Promise((resolve) => {
