@@ -226,11 +226,13 @@ export function createWorkspaceDiagnostics({ bridge, getOpenTabs, getActivePath,
         return {
           from,
           to,
-          severity: item.category === ts.DiagnosticCategory.Error
-            ? "error"
-            : item.category === ts.DiagnosticCategory.Warning
-              ? "warning"
-              : "info",
+          severity: item.code === 6133 || item.code === 6196 || item.code === 6192 || item.code === 6198
+            ? "warning"
+            : item.category === ts.DiagnosticCategory.Error
+              ? "error"
+              : item.category === ts.DiagnosticCategory.Warning
+                ? "warning"
+                : "info",
           message: ts.flattenDiagnosticMessageText(item.messageText, "\n"),
           source: "TypeScript TS" + item.code
         };
