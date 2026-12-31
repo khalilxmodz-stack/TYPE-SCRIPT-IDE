@@ -350,26 +350,43 @@ server.listen(port, "0.0.0.0", () => {
                         )
                     }
                     "stop" -> enqueueNodeCommand(JSONObject().put("action", "stop"))
+                    "stdin" -> {
+                        val input = request.optString("text")
+                        if (input.length > 8000) {
+                            return JSONObject().put("ok", false).put("message", "Input is too large.").toString()
+                        }
+                        enqueueNodeCommand(JSONObject().put("action", "stdin").put("text", input))
+                    }
+                    "stdin_eof" -> enqueueNodeCommand(JSONObject().put("action", "stdin_eof"))
                     "npm" -> {
                         val operation = request.optString("operation")
-                        if (operation !in setOf("install", "uninstall", "list")) {
-                            return JSONObject().put("ok", false).put("message", "Supported npm operations: install, uninstall, list.").toString()
+                        if (operation !in setOf("install", "uninstall", "list", "run", "start")) {
+                            return JSONObject().put("ok", false).put("message", "Supported npm operations: install, uninstall, list, run, start.").toString()
                         }
                         val packages = request.optJSONArray("packages") ?: JSONArray()
                         val validatedPackages = JSONArray()
                         for (index in 0 until packages.length()) {
-                            val name = packages.optString(index).trim()
-                            if (
-                                name.isBlank() ||
-                                name.startsWith("-") ||
-                                name.contains("..") ||
-                                !name.matches(Regex("[A-Za-z0-9@][A-Za-z0-9@._/~:+-]{0,180}"))
-                            ) {
-                                return JSONObject().put("ok", false).put("message", "Invalid npm package name: " + name).toString()
+                            val value = packages.optString(index).trim()
+                            val validScript = operation == "run" || operation == "start"
+                            val valid = if (validScript && index == 0) {
+                                value.matches(Regex("[A-Za-z0-9_.:-]{1,100}"))
+                            } else if (validScript) {
+                                value.isNotBlank() &&
+                                    value.length <= 500 &&
+                                    !value.contains("\n") &&
+                                    !value.contains("\r")
+                            } else {
+                                value.isNotBlank() &&
+                                    !value.startsWith("-") &&
+                                    !value.contains("..") &&
+                                    value.matches(Regex("[A-Za-z0-9@][A-Za-z0-9@._/~:+-]{0,180}"))
                             }
-                            validatedPackages.put(name)
+                            if (!valid) {
+                                return JSONObject().put("ok", false).put("message", "Invalid npm argument: " + value).toString()
+                            }
+                            validatedPackages.put(value)
                         }
-                        if (operation != "list" && validatedPackages.length() == 0) {
+                        if (operation in setOf("install", "uninstall") && validatedPackages.length() == 0) {
                             return JSONObject().put("ok", false).put("message", "Enter at least one npm package name.").toString()
                         }
                         enqueueNodeCommand(
