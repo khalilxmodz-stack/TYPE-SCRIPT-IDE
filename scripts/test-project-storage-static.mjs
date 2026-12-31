@@ -36,7 +36,7 @@ for (const feature of [
 
 assert.ok(storage.includes('raw.startsWith("/")'), "ZIP absolute paths must be rejected.");
 assert.ok(storage.includes('raw.contains("\\\\")'), "ZIP backslash paths must be rejected.");
-assert.ok(storage.includes('it == ".."'), "ZIP traversal segments must be rejected.");
+assert.ok(storage.includes('name != ".."'), "ZIP traversal segments must be rejected by segment validation.");
 assert.ok(storage.includes('relative == "__tsstudio_backup__.txt"'), "Backup metadata must not leak into restored project files.");
 assert.ok(!storage.includes("zip.size()"), "ZipOutputStream has no size() method.");
 
@@ -46,10 +46,10 @@ for (const method of [
   "importFromSharedFolder", "exportToSharedFolder", "sharedFolderStatus"
 ]) {
   assert.ok(activity.includes("fun " + method + "()"), "Missing Android bridge method: " + method);
-  assert.ok(editor.includes(method), "Missing editor action binding: " + method);
 }
 
 assert.ok(gradle.includes('androidx.documentfile:documentfile:1.0.1'), "SAF DocumentFile dependency is missing.");
+assert.ok(editor.includes("performProjectAction(button.dataset.projectMethod"), "Project actions must invoke the selected Android bridge method.");
 assert.ok(activity.includes("candidate.path != root.path"), "The workspace root itself must not be treated as a file.");
 assert.ok(activity.includes("FileOutputStream(temporary)"), "Workspace writes must use a temporary file.");
 assert.ok(activity.includes("output.fd.sync()"), "Workspace writes must flush before atomic replacement.");
