@@ -24,38 +24,106 @@ assert.ok(typeFiles.includes("lib/lib.es2022.d.ts"), "The TypeScript standard li
 
 let source = [
   'import { createServer } from "node:http";',
-  "createServer((_request, response) => {",
-  "  response.w",
+  'import { readFileSync } from "node:fs";',
+  "const expectedCount: number = 'not a number';",
+  "const unusedValue = 42;",
+  "const server = createServer((_request, response) => {",
+  "  response.end(readFileSync('hello.txt').toString());",
   "});",
+  "server.close();",
+  "console.log(expectedCount);",
   ""
 ].join("\n");
-tabs[0].content = source;
-const positionW = source.indexOf("response.w") + "response.w".length;
-const completionW = lint.complete({
-  pos: positionW,
-  state: { doc: { toString: () => source } },
-  matchBefore: () => ({ from: positionW - 1, to: positionW, text: "w" })
+
+const bridge = {
+  listFiles() {
+    return JSON.stringify({
+      ok: true,
+      files: [{ path: "main.ts", name: "main.ts", isDirectory: false }]
+    });
+  },
+  readFile(relativePath) {
+    if (relativePath === "main.ts") return JSON.stringify({ ok: true, content: source });
+    return JSON.stringify({ ok: false, message: "File not found." });
+  },
+  listTypeFiles() {
+    return JSON.stringify({ ok: true, files: typeFiles });
+  },
+  readTypeFile(relativePath) {
+    const filePath = path.resolve(typeRoot, relativePath);
+    if (!filePath.startsWith(typeRoot + path.sep) || !fs.existsSync(filePath)) {
+      return JSON.stringify({ ok: false, message: "Type file not found." });
+    }
+    return JSON.stringify({ ok: true, content: fs.readFileSync(filePath, "utf8") });
+  },
+  listProjectTypeFiles() {
+    return JSON.stringify({ ok: true, files: [] });
+  }
+};
+
+const tabs = [{ path: "main.ts", content: source, dirty: false }];
+let reportedStatus = null;
+const lint = createWorkspaceDiagnostics({
+  bridge,
+  getOpenTabs: () => tabs,
+  getActivePath: () => "main.ts",
+  onStatus: (status) => { reportedStatus = status; }
 });
+
+const diagnostics = lint({
+  state: { doc: { toString: () => source } }
+});
+
+const typeError = diagnostics.find((item) =>
+  item.severity === "error" && item.message.includes("not assignable")
+);
+assert.ok(typeError, "TypeScript should report the string-to-number assignment error.");
+
+const unresolvedNodeImport = diagnostics.find((item) =>
+  item.message.includes("Cannot find module 'node:")
+);
+assert.equal(
+  unresolvedNodeImport,
+  undefined,
+  "Official Node.js module declarations should resolve node: imports."
+);
+
+const unusedWarning = diagnostics.find((item) =>
+  item.message.toLowerCase().includes("unusedvalue")
+);
+assert.ok(unusedWarning, "TypeScript should report the unused local variable.");
+assert.ok(reportedStatus?.errors >= 1, "The editor should count at least one error.");
+assert.ok(reportedStatus?.warnings >= 1, "The editor should count at least one warning.");
+
+function queryCompletion(snippet) {
+  source = [
+    'import { createServer } from "node:http";',
+    "createServer((_request, response) => {",
+    "  response." + snippet,
+    "});",
+    ""
+  ].join("\n");
+  tabs[0].content = source;
+  const position = source.indexOf("response.") + "response.".length + snippet.length;
+  return lint.complete({
+    pos: position,
+    state: { doc: { toString: () => source } },
+    matchBefore: () => ({
+      from: position - snippet.length,
+      to: position,
+      text: snippet
+    })
+  });
+}
+
+const completionW = queryCompletion("w");
 assert.ok(
   completionW?.options?.some((item) => item.label === "writeHead"),
   "TypeScript IntelliSense should suggest ServerResponse.writeHead. Received: " +
     (completionW?.options?.map((item) => item.label).slice(0, 20).join(", ") || "no completions")
 );
 
-source = [
-  'import { createServer } from "node:http";',
-  "createServer((_request, response) => {",
-  "  response.e",
-  "});",
-  ""
-].join("\n");
-tabs[0].content = source;
-const positionE = source.indexOf("response.e") + "response.e".length;
-const completionE = lint.complete({
-  pos: positionE,
-  state: { doc: { toString: () => source } },
-  matchBefore: () => ({ from: positionE - 1, to: positionE, text: "e" })
-});
+const completionE = queryCompletion("e");
 assert.ok(
   completionE?.options?.some((item) => item.label === "end"),
   "TypeScript IntelliSense should suggest ServerResponse.end. Received: " +
