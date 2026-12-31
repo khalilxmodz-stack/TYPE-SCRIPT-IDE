@@ -29,7 +29,7 @@ function virtualPathForAsset(assetPath) {
   return null;
 }
 
-export function createWorkspaceDiagnostics({ bridge, getOpenTabs, getActivePath, onStatus, onDebug }) {
+export function createWorkspaceDiagnostics({ bridge, getOpenTabs, getActivePath, onStatus }) {
   const diskCache = new Map();
   const typeCache = new Map();
   const versions = new Map();
@@ -234,6 +234,13 @@ export function createWorkspaceDiagnostics({ bridge, getOpenTabs, getActivePath,
     if (!activePath || !isSource(activePath)) return null;
     const fileName = virtualName(activePath);
     const content = state.doc.toString();
+    const previousVersion = versions.get(fileName);
+    if (!previousVersion || previousVersion.content !== content) {
+      versions.set(fileName, {
+        content,
+        version: String(++revision)
+      });
+    }
     const tab = getOpenTabs().find((item) => item.path === activePath);
     if (tab) tab.content = content;
     diskCache.delete(fileName);
@@ -279,18 +286,12 @@ export function createWorkspaceDiagnostics({ bridge, getOpenTabs, getActivePath,
   function memberCompletionFromTypeChecker(current, context) {
     const beforeCursor = current.content.slice(0, context.pos);
     const match = /([A-Za-z_$][\w$]*)\.([A-Za-z_$]*)$/.exec(beforeCursor);
-    if (!match) {
-      onDebug?.("no-member-access", beforeCursor.slice(-80));
-      return null;
-    }
+    if (!match) return null;
 
     try {
       const program = service.getProgram();
       const sourceFile = program?.getSourceFile(current.fileName);
-      if (!program || !sourceFile) {
-        onDebug?.("missing-program-or-source", { program: Boolean(program), sourceFile: Boolean(sourceFile), fileName: current.fileName });
-        return null;
-      }
+      if (!program || !sourceFile) return null;
 
       const expressionName = match[1];
       const typedPrefix = match[2];
@@ -309,18 +310,12 @@ export function createWorkspaceDiagnostics({ bridge, getOpenTabs, getActivePath,
         ts.forEachChild(node, findExpression);
       };
       findExpression(sourceFile);
-      if (!expressionNode) {
-        onDebug?.("expression-not-found", { expressionName, expressionStart, sourceFileText: sourceFile.text.slice(Math.max(0, expressionStart - 30), expressionStart + 60) });
-        return null;
-      }
+      if (!expressionNode) return null;
 
       const checker = program.getTypeChecker();
       const type = checker.getTypeAtLocation(expressionNode);
       const properties = checker.getPropertiesOfType(type);
-      if (!properties.length) {
-        onDebug?.("no-type-properties", { type: checker.typeToString(type), flags: type.flags, expressionName });
-        return null;
-      }
+      if (!properties.length) return null;
 
       const options = properties
         .filter((property) => property.getName().startsWith(typedPrefix))
@@ -337,20 +332,15 @@ export function createWorkspaceDiagnostics({ bridge, getOpenTabs, getActivePath,
             apply: property.getName()
           };
         });
-      if (!options.length) {
-        onDebug?.("no-filtered-properties", { typedPrefix, totalProperties: properties.length, names: properties.slice(0, 30).map((p) => p.getName()) });
-        return null;
-      }
+      if (!options.length) return null;
 
-      onDebug?.("type-checker-completions", { totalProperties: properties.length, shown: options.length });
       return {
         from: context.pos - typedPrefix.length,
         to: context.pos,
         options,
         validFor: /^[\w$]*$/
       };
-    } catch (error) {
-      onDebug?.("type-checker-error", error?.stack || String(error));
+    } catch {
       return null;
     }
   }
@@ -367,7 +357,6 @@ export function createWorkspaceDiagnostics({ bridge, getOpenTabs, getActivePath,
         includeCompletionsWithSnippetText: true
       });
       if (info?.entries?.length) {
-        onDebug?.("language-service-completions", info.entries.length);
         const word = context.matchBefore?.(/[\w$]*/);
         const replacement = info.optionalReplacementSpan;
         const from = replacement?.start ?? word?.from ?? context.pos;
@@ -384,10 +373,8 @@ export function createWorkspaceDiagnostics({ bridge, getOpenTabs, getActivePath,
           validFor: /^[\w$]*$/
         };
       }
-      onDebug?.("language-service-empty", { fileName: current.fileName, position: context.pos, triggerCharacter });
       return memberCompletionFromTypeChecker(current, context);
-    } catch (error) {
-      onDebug?.("completion-error", error?.stack || String(error));
+    } catch {
       return null;
     }
   };
