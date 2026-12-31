@@ -1,10 +1,10 @@
 {
   "name": "ts-studio-editor",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
   "scripts": {
-    "build": "vite build"
+    "build": "node scripts/prepare-types.mjs && vite build"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.18.6",
@@ -22,7 +22,9 @@
     "@fontsource/roboto-mono": "^5.2.6",
     "@fontsource/source-code-pro": "^5.2.6",
     "@fontsource/space-mono": "^5.2.6",
-    "typescript": "npm:@typescript/typescript6@^6.0.2"
+    "@types/node": "24.19.5",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
+    "@typescript/old": "npm:typescript@^6.0.2"
   },
   "devDependencies": {
     "vite": "^6.1.0"

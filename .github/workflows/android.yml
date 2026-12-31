@@ -30,9 +30,15 @@ jobs:
           npm install --no-audit --no-fund
           npm run build
 
-      - name: Test live TypeScript diagnostics
+      - name: Test live TypeScript diagnostics and Node.js IntelliSense
         working-directory: editor
         run: node ../scripts/test-editor-diagnostics.mjs
+
+      - name: Test terminal history and command parsing
+        run: node scripts/test-terminal.mjs
+
+      - name: Test Android foreground-service integration
+        run: node scripts/test-foreground-service.mjs
 
       - name: Verify editor CSS bundle
         working-directory: editor
@@ -82,12 +88,29 @@ jobs:
           }
           const mainCode = fs.readFileSync("src/main.js", "utf8");
           if (!mainCode.includes("linter(workspaceLinter") || !mainCode.includes("sendStdin")) {
-            throw new Error("Editor live diagnostics or stdin controls are missing.");
+            throw new Error("Editor diagnostics or terminal stdin controls are missing.");
+          }
+          if (!mainCode.includes("hoverTooltip(workspaceLinter.hover)") ||
+              !mainCode.includes("override: [workspaceLinter.complete, completionSource]")) {
+            throw new Error("TypeScript Language Service IntelliSense is not wired into CodeMirror.");
+          }
+          if (!css.includes(".terminal-input-actions") || !css.includes(".cm-ts-hover")) {
+            throw new Error("Terminal layout or TypeScript hover styles are missing.");
+          }
+          const typesRoot = path.resolve("../app/src/main/assets/editor/types");
+          for (const name of ["node/index.d.ts", "lib/lib.es2022.d.ts"]) {
+            if (!fs.existsSync(path.join(typesRoot, name))) {
+              throw new Error("Bundled TypeScript declarations are missing: " + name);
+            }
+          }
+          const terminalModule = fs.readFileSync("src/terminal.js", "utf8");
+          if (!terminalModule.includes("createCommandHistory") || !terminalModule.includes("tokenizeTerminalCommand")) {
+            throw new Error("Terminal history and command parsing are missing.");
           }
           if (!bootstrap.includes('case "stdin"') || !bootstrap.includes("function runNpmScript")) {
             throw new Error("Node runtime stdin or npm run bridge is missing.");
           }
-          console.log("Verified stdin, npm run and live TypeScript diagnostics.");
+          console.log("Verified stdin, npm run, terminal, and TypeScript IntelliSense.");
           NODE
           node --check ../app/src/main/assets/node-runtime/bootstrap.cjs
           node --check ../app/src/main/assets/node-runtime/run-worker.cjs
@@ -137,7 +160,7 @@ jobs:
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: ts-studio-v0.5.0-interactive-backend-apks
+          name: ts-studio-v0.6.0-terminal-intellisense-apks
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
