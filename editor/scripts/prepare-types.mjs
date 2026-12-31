@@ -5,7 +5,8 @@ import { fileURLToPath } from "node:url";
 const editorRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const nodeTypesSource = path.join(editorRoot, "node_modules", "@types", "node");
 const undiciTypesSource = path.join(editorRoot, "node_modules", "undici-types");
-const typescriptLibSource = path.join(editorRoot, "node_modules", "typescript", "lib");
+// @typescript/typescript6 is a compatibility wrapper; the real TypeScript 6 package is its @typescript/old dependency.
+const typescriptLibSource = path.join(editorRoot, "node_modules", "@typescript", "old", "lib");
 const destination = path.join(editorRoot, "public", "types");
 
 async function requireDirectory(directory, label) {
