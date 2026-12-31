@@ -280,7 +280,9 @@ export function createWorkspaceDiagnostics({ bridge, getOpenTabs, getActivePath,
     try {
       const current = syncDocument(context.state);
       if (!current) return null;
+      const triggerCharacter = current.content[context.pos - 1] === "." ? "." : undefined;
       const info = service.getCompletionsAtPosition(current.fileName, context.pos, {
+        triggerCharacter,
         includeCompletionsWithInsertText: true,
         includeCompletionsForModuleExports: true,
         includeCompletionsWithSnippetText: true
