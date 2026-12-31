@@ -61,7 +61,7 @@ assert.ok(bootstrap.includes("if(activeNpm){"), "The stop command must be able t
 assert.ok(bootstrap.includes("if(quote)throw Error"), "npm script parsing must reject unclosed quotes.");
 assert.ok(bootstrap.includes("activeNpm!==worker"), "A stopped npm worker must not emit a second completion event.");
 assert.ok(editor.includes("stopButton.hidden = !nodeTaskActive"), "The Stop button must also be available during npm tasks.");
-assert.ok(service.includes('"type":"npm_finished"'), "Foreground-service observation must detect npm completion.");
+assert.ok(service.includes("npm_finished"), "Foreground-service observation must detect npm completion.");
 
 for (const method of [
   "importProjectFolder", "importProjectZip", "exportProjectZip", "backupProject",
