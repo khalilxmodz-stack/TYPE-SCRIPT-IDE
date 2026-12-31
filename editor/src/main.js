@@ -53,6 +53,8 @@ const sidebar = document.querySelector("#sidebar");
 const explorerBackdrop = document.querySelector("#explorer-backdrop");
 const settingsOverlay = document.querySelector("#settings-overlay");
 const entryMenuOverlay = document.querySelector("#entry-menu-overlay");
+const projectActionsOverlay = document.querySelector("#project-actions-overlay");
+const projectActionsStatus = document.querySelector("#project-actions-status");
 const outputPanel = document.querySelector("#output-panel");
 const outputContent = document.querySelector("#output-content");
 const outputStatus = document.querySelector("#output-status");
@@ -1067,8 +1069,8 @@ function supportedNodeFile(path) {
 function syncRunAvailability() {
   const tab = activeTab();
   runButton.disabled = !tab || !supportedNodeFile(tab.path) || nodeTaskActive;
-  stopButton.hidden = !nodeRunActive;
-  stopButton.disabled = !nodeRunActive;
+  stopButton.hidden = !nodeTaskActive;
+  stopButton.disabled = !nodeTaskActive;
   stdinInput.disabled = false;
   stdinSendButton.disabled = false;
   stdinEofButton.disabled = !nodeRunActive;
@@ -1237,7 +1239,7 @@ function runActiveFile() {
 }
 
 function stopExecution() {
-  if (!nodeRunActive) return;
+  if (!nodeTaskActive) return;
   if (sendNodeCommand({ action: "stop" })) {
     setOutputStatus("Stopping...");
     appendOutput("system", "Stop requested.");
@@ -1296,24 +1298,29 @@ function handleTerminalInputKeydown(event) {
 
 function manageNpmPackages() {
   const value = window.prompt(
-    "Try: install express, uninstall express, list, run dev, or start",
+    "Commands: install [packages], ci, uninstall [packages], list, run [script], start, update [packages], outdated",
     "run start"
   );
   if (value === null) return;
 
-  const parts = value.trim().split(/\s+/).filter(Boolean);
+  const parts = tokenizeTerminalCommand(value);
   const operation = (parts.shift() || "").toLowerCase();
-  if (!["install", "uninstall", "list", "run", "start"].includes(operation)) {
-    showToast("Use install, uninstall, list, run, or start.");
+  const supported = ["install", "ci", "uninstall", "list", "run", "start", "update", "outdated"];
+  if (!supported.includes(operation)) {
+    showToast("Use install, ci, uninstall, list, run, start, update, or outdated.");
     return;
   }
-  if (["install", "uninstall"].includes(operation) && parts.length === 0) {
-    showToast("Enter at least one package name.");
+  if (operation === "uninstall" && parts.length === 0) {
+    showToast("Enter at least one package to uninstall.");
+    return;
+  }
+  if (operation === "ci" && parts.length > 0) {
+    showToast("npm ci installs from package-lock.json and does not accept package names.");
     return;
   }
   if (["run", "start"].includes(operation) && parts[0] === "--") parts.shift();
   if (nodeTaskActive) {
-    showToast("Stop the running project before changing packages.");
+    showToast("Stop the running Node.js or npm task before starting another npm command.");
     return;
   }
 
@@ -1339,6 +1346,72 @@ function closeSettings() {
   settingsOverlay.classList.remove("visible");
   settingsOverlay.setAttribute("aria-hidden", "true");
 }
+
+function openProjectActions() {
+  if (!bridge || !projectActionsOverlay) {
+    showToast("Project storage is unavailable.");
+    return;
+  }
+  const shared = parseBridgeResult(bridge.sharedFolderStatus());
+  projectActionsStatus.textContent = shared.linked
+    ? "Shared folder linked: " + (shared.name || "Shared folder")
+    : "No shared folder linked. Link one to import or export through Android Storage Access Framework.";
+  projectActionsOverlay.classList.add("visible");
+  projectActionsOverlay.setAttribute("aria-hidden", "false");
+}
+
+function closeProjectActions() {
+  projectActionsOverlay.classList.remove("visible");
+  projectActionsOverlay.setAttribute("aria-hidden", "true");
+}
+
+function performProjectAction(method, replacesWorkspace = false) {
+  if (!bridge || typeof bridge[method] !== "function") {
+    showToast("This project action is not available in this build.");
+    return;
+  }
+  if (nodeTaskActive) {
+    showToast("Stop the running Node.js or npm task before moving project files.");
+    return;
+  }
+  if (replacesWorkspace && openTabs.some((tab) => tab.dirty)) {
+    const discard = window.confirm("Importing a project replaces the current workspace. Discard all unsaved editor changes?");
+    if (!discard) return;
+  }
+  const result = parseBridgeResult(bridge[method]());
+  if (!result.ok) {
+    showToast(result.message || "Unable to start this project action.");
+    return;
+  }
+  closeProjectActions();
+  showToast(result.message || "Choose a location in the Android file picker.");
+}
+
+window.tsStudioWorkspaceChanged = (message, success) => {
+  if (success && /^(Import|Link shared folder)/.test(String(message || ""))) {
+    openTabs = [];
+    activePath = null;
+    selectedEntryPath = "";
+    selectedEntryIsDirectory = true;
+    expandedFolders.clear();
+    isSwitchingTab = true;
+    editorView.dispatch({
+      changes: { from: 0, to: editorView.state.doc.length, insert: "" }
+    });
+    isSwitchingTab = false;
+    fileLabel.textContent = "No file open";
+    updateSaveStatus("Ready");
+    renderTabs();
+    renderTree();
+    const items = getWorkspaceItems();
+    const first = items.find((item) => !item.isDirectory && /\\.(ts|cts|mts|js|cjs|mjs)$/i.test(item.path))
+      || items.find((item) => !item.isDirectory && item.path === "package.json");
+    if (first) openFile(first.path);
+  }
+  showToast(String(message || (success ? "Project operation completed." : "Project operation failed.")));
+  if (projectActionsOverlay.classList.contains("visible")) openProjectActions();
+};
+
 
 function editorTheme(themeName) {
   const palette = themes[themeName] || themes.midnight;
@@ -1590,15 +1663,7 @@ document.querySelector("#project-root-button").addEventListener("click", () => {
   selectedEntryIsDirectory = true;
   renderTree();
 });
-document.querySelector("#project-menu-button").addEventListener("click", () => {
-  selectedEntryPath = "";
-  selectedEntryIsDirectory = true;
-  const action = window.prompt("Project actions: type file or folder", "folder");
-  if (action === null) return;
-  if (action.trim().toLowerCase() === "file") createNewFile();
-  else if (action.trim().toLowerCase() === "folder") createNewFolder();
-  else showToast("Enter file or folder.");
-});
+document.querySelector("#project-menu-button").addEventListener("click", openProjectActions);
 document.querySelector("#explorer-button").addEventListener("click", () => {
   const isOpen = sidebar.classList.contains("mobile-open");
   setExplorerOpen(!isOpen);
@@ -1631,6 +1696,16 @@ document.querySelector("#reset-settings-button").addEventListener("click", reset
 
 document.querySelector("#close-entry-menu-button").addEventListener("click", closeEntryMenu);
 document.querySelector("#cancel-entry-menu-button").addEventListener("click", closeEntryMenu);
+document.querySelector("#close-project-actions-button").addEventListener("click", closeProjectActions);
+document.querySelector("#cancel-project-actions-button").addEventListener("click", closeProjectActions);
+projectActionsOverlay.addEventListener("click", (event) => {
+  if (event.target === projectActionsOverlay) closeProjectActions();
+});
+projectActionsOverlay.querySelectorAll("[data-project-method]").forEach((button) => {
+  button.addEventListener("click", () => {
+    performProjectAction(button.dataset.projectMethod, button.dataset.replacesWorkspace === "true");
+  });
+});
 document.querySelector("#rename-entry-button").addEventListener("click", renameCurrentEntry);
 document.querySelector("#delete-entry-button").addEventListener("click", deleteCurrentEntry);
 entryMenuOverlay.addEventListener("click", (event) => {
@@ -1681,6 +1756,7 @@ window.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     closeSettings();
     closeEntryMenu();
+    closeProjectActions();
   }
 });
 
