@@ -28,7 +28,7 @@ let source = [
   "  response.w",
   "});",
   ""
-].join("\\n");
+].join("\n");
 tabs[0].content = source;
 const positionW = source.indexOf("response.w") + "response.w".length;
 const completionW = lint.complete({
@@ -48,7 +48,7 @@ source = [
   "  response.e",
   "});",
   ""
-].join("\\n");
+].join("\n");
 tabs[0].content = source;
 const positionE = source.indexOf("response.e") + "response.e".length;
 const completionE = lint.complete({
