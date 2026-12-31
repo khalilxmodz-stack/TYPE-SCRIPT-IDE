@@ -1,4 +1,6 @@
 import "./styles.css";
+import { lintGutter, linter } from "@codemirror/lint";
+import { createWorkspaceDiagnostics } from "./diagnostics.js";
 
 import "@fontsource/jetbrains-mono/400.css";
 import "@fontsource/fira-code/400.css";
@@ -56,6 +58,23 @@ const runButton = document.querySelector("#run-button");
 const stopButton = document.querySelector("#stop-button");
 const nodeBridge = window.NodeBridge;
 const statusMessage = document.querySelector("#status-message");
+const diagnosticsStatus = document.querySelector("#diagnostics-status");
+const stdinForm = document.querySelector("#stdin-form");
+const stdinInput = document.querySelector("#stdin-input");
+const stdinEofButton = document.querySelector("#stdin-eof-button");
+const stdinSendButton = document.querySelector("#stdin-send-button");
+
+const workspaceLinter = createWorkspaceDiagnostics({
+  bridge,
+  getOpenTabs: () => openTabs,
+  getActivePath: () => activePath,
+  onStatus: ({ errors, warnings }) => {
+    if (!diagnosticsStatus) return;
+    diagnosticsStatus.textContent = errors + " errors · " + warnings + " warnings";
+    diagnosticsStatus.classList.toggle("has-errors", errors > 0);
+    diagnosticsStatus.classList.toggle("has-warnings", warnings > 0);
+  }
+});
 
 const themeCompartment = new Compartment();
 const fontCompartment = new Compartment();
@@ -840,6 +859,9 @@ function syncRunAvailability() {
   runButton.disabled = !tab || !supportedNodeFile(tab.path) || nodeTaskActive;
   stopButton.hidden = !nodeRunActive;
   stopButton.disabled = !nodeRunActive;
+  stdinInput.disabled = !nodeRunActive;
+  stdinSendButton.disabled = !nodeRunActive;
+  stdinEofButton.disabled = !nodeRunActive;
 }
 
 function parseNodeBridge(raw) {
@@ -900,6 +922,9 @@ function handleNodeEvent(event) {
     case "run_finished":
       nodeRunActive = false;
       nodeTaskActive = false;
+      stdinInput.disabled = true;
+      stdinSendButton.disabled = true;
+      stdinEofButton.disabled = true;
       setOutputStatus(event.code === 0 ? "Completed" : (event.code === 130 ? "Stopped" : "Exited"));
       appendOutput("system", "Node.js process finished with exit code " + event.code + ".");
       syncRunAvailability();
@@ -1006,6 +1031,27 @@ function stopExecution() {
   }
 }
 
+function sendStdin(event) {
+  event?.preventDefault?.();
+  if (!nodeRunActive) return;
+  const value = stdinInput.value;
+  if (!value.length) return;
+  if (sendNodeCommand({ action: "stdin", text: value + "\n" })) {
+    stdinInput.value = "";
+    stdinInput.focus();
+  }
+}
+
+function closeStdin() {
+  if (!nodeRunActive) return;
+  if (sendNodeCommand({ action: "stdin_eof" })) {
+    stdinInput.disabled = true;
+    stdinSendButton.disabled = true;
+    stdinEofButton.disabled = true;
+    appendOutput("system", "stdin EOF sent.");
+  }
+}
+
 function manageNpmPackages() {
   const value = window.prompt(
     "Enter an npm command: install express, uninstall express, or list",
@@ -1015,14 +1061,15 @@ function manageNpmPackages() {
 
   const parts = value.trim().split(/\s+/).filter(Boolean);
   const operation = (parts.shift() || "").toLowerCase();
-  if (!["install", "uninstall", "list"].includes(operation)) {
-    showToast("Use install, uninstall, or list.");
+  if (!["install", "uninstall", "list", "run", "start"].includes(operation)) {
+    showToast("Use install, uninstall, list, run, or start.");
     return;
   }
-  if (operation !== "list" && parts.length === 0) {
+  if (["install", "uninstall"].includes(operation) && parts.length === 0) {
     showToast("Enter at least one package name.");
     return;
   }
+  if (["run", "start"].includes(operation) && parts[0] === "--") parts.shift();
   if (nodeTaskActive) {
     showToast("Stop the running project before changing packages.");
     return;
@@ -1248,6 +1295,8 @@ function initializeEditor() {
       javascript({ typescript: true, jsx: true }),
       bracketMatching(),
       closeBrackets(),
+      lintGutter(),
+      linter(workspaceLinter, { delay: 450 }),
       themeCompartment.of(editorTheme(settings.theme)),
       fontCompartment.of(editorFont(settings.font, settings.fontSize)),
       wrapCompartment.of(settings.lineWrap ? EditorView.lineWrapping : []),
@@ -1348,6 +1397,8 @@ entryMenuOverlay.addEventListener("click", (event) => {
 runButton.addEventListener("click", runActiveFile);
 stopButton.addEventListener("click", stopExecution);
 document.querySelector("#npm-button").addEventListener("click", manageNpmPackages);
+stdinForm.addEventListener("submit", sendStdin);
+stdinEofButton.addEventListener("click", closeStdin);
 document.querySelector("#clear-output-button").addEventListener("click", clearOutput);
 document.querySelector("#hide-output-button").addEventListener("click", () => {
   outputPanel.hidden = true;

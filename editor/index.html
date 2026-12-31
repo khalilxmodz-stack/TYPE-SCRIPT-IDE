@@ -80,13 +80,20 @@
             <div id="output-content" class="output-content" role="log" aria-live="polite">
               <div class="output-empty">Run a TypeScript or JavaScript file to see its output.</div>
             </div>
+            <form id="stdin-form" class="stdin-form" autocomplete="off">
+              <span class="stdin-prompt">&gt;_</span>
+              <input id="stdin-input" type="text" placeholder="Type input for process.stdin…" aria-label="Program standard input" disabled />
+              <button id="stdin-send-button" class="stdin-send" type="submit" disabled>Send</button>
+              <button id="stdin-eof-button" class="stdin-eof" type="button" disabled>EOF</button>
+            </form>
           </section>
         </section>
       </main>
 
       <footer class="statusbar">
         <span><i class="status-dot"></i> <span id="status-message">Ready</span></span>
-        <span>TS Studio 0.4.0</span>
+        <span id="diagnostics-status" class="diagnostics-status">0 errors · 0 warnings</span>
+        <span>TS Studio 0.5.0</span>
       </footer>
 
       <div id="toast" class="toast" role="status" aria-live="polite"></div>
