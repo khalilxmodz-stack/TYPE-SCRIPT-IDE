@@ -613,7 +613,7 @@ server.listen(port, "0.0.0.0", () => {
             if (
                 relativePath.length > MAX_PATH_LENGTH ||
                 relativePath.startsWith("/") ||
-                relativePath.contains('\\\\') ||
+                relativePath.contains('\\') ||
                 segments.any { it.isBlank() || it == "." || it == ".." } ||
                 !(relativePath.startsWith("node/") || relativePath.startsWith("undici-types/") || relativePath.startsWith("lib/"))
             ) return response(false, "Invalid bundled type path.")
