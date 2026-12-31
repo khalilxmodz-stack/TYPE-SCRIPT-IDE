@@ -97,17 +97,18 @@ assert.ok(reportedStatus?.warnings >= 1, "The editor should count at least one w
 
 function queryCompletion(snippet) {
   source = [
-    'import { createServer } from "node:http";',
-    "createServer((_request, response) => {",
-    "  response." + snippet,
-    "});",
+    'import type { ServerResponse } from "node:http";',
+    "declare const response: ServerResponse;",
+    "response." + snippet,
     ""
   ].join("\n");
   tabs[0].content = source;
+  const state = { doc: { toString: () => source } };
+  lint({ state });
   const position = source.indexOf("response.") + "response.".length + snippet.length;
   return lint.complete({
     pos: position,
-    state: { doc: { toString: () => source } },
+    state,
     matchBefore: () => ({
       from: position - snippet.length,
       to: position,
@@ -120,14 +121,14 @@ const completionW = queryCompletion("");
 assert.ok(
   completionW?.options?.some((item) => item.label === "writeHead"),
   "TypeScript IntelliSense should suggest ServerResponse.writeHead. Received: " +
-    (completionW?.options?.map((item) => item.label).slice(0, 20).join(", ") || "no completions")
+    (completionW?.options?.map((item) => item.label).slice(0, 30).join(", ") || "no completions")
 );
 
 const completionE = queryCompletion("e");
 assert.ok(
   completionE?.options?.some((item) => item.label === "end"),
   "TypeScript IntelliSense should suggest ServerResponse.end. Received: " +
-    (completionE?.options?.map((item) => item.label).slice(0, 20).join(", ") || "no completions")
+    (completionE?.options?.map((item) => item.label).slice(0, 30).join(", ") || "no completions")
 );
 
 console.log("PASS: official Node.js 24 types resolve, diagnostics report errors/warnings, and IntelliSense suggests HTTP methods.");
