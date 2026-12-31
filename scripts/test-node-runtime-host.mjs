@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -148,7 +149,7 @@ try {
     'const gate = new Int32Array(new SharedArrayBuffer(4));',
     'Atomics.wait(gate, 0, 0, 15000);',
     ''
-  ].join("\\n"));
+  ].join("\n"));
   const stopRequestedAt = Date.now();
   await queue({ action: "npm", operation: "install", packages: [] });
   await waitForEvent(
