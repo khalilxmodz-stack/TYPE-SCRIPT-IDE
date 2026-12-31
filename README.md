@@ -50,7 +50,7 @@ Shared-folder access synchronizes copies between the selected Android document f
 - Universal APK
 - GitHub Actions workflow for debug builds
 
-### Embedded Node.js runtime (0.6.0)
+### Embedded Node.js runtime (0.7.0)
 
 - Native Node.js 24 runtime (`libnode.so`) embedded in the APK
 - Dedicated Android native thread with a local command/event bridge
@@ -69,7 +69,7 @@ Shared-folder access synchronizes copies between the selected Android document f
 - CodeMirror error underlines, warning underlines, gutter markers, and diagnostic counts
 - Separate 32-bit ARMv7 and 64-bit ARM64 native binaries
 
-TS Studio 0.6.0 embeds the native Node.js runtime (`libnode.so`) from the full `nodejs-mobile` 24.22.1-0 build. Node runs in an Android native thread, and each project entry runs in a Node worker thread. It exposes Node APIs including `fs`, `path`, `http`, `https`, `crypto`, `process` and `Buffer`. Node 24 type stripping is available for supported `.ts`, `.cts` and `.mts` files.
+TS Studio 0.7.0 embeds the native Node.js runtime (`libnode.so`) from the full `nodejs-mobile` 24.22.1-0 build. Node runs in an Android native thread, and each project entry runs in a Node worker thread. It exposes Node APIs including `fs`, `path`, `http`, `https`, `crypto`, `process` and `Buffer`. Node 24 type stripping is available for supported `.ts`, `.cts` and `.mts` files.
 
 The bundled npm 11 CLI supports install, ci, uninstall, list, run, start, update and outdated. Install operations keep lifecycle scripts disabled for safety; packages requiring native build scripts need a compatible prebuilt Android binary. `npm run` resolves a single Node.js entry point or an installed JavaScript package binary, runs it in a worker thread and sets common `npm_lifecycle_*` environment variables. The output panel also sends typed lines to `process.stdin` and can close the stream with EOF.
 
