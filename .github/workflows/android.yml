@@ -40,6 +40,9 @@ jobs:
       - name: Test Android foreground-service integration
         run: node scripts/test-foreground-service.mjs
 
+      - name: Test project storage, archive safety and npm task handling
+        run: node scripts/test-project-storage-static.mjs
+
       - name: Verify editor CSS bundle
         working-directory: editor
         run: |
@@ -160,7 +163,7 @@ jobs:
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: ts-studio-v0.6.0-terminal-intellisense-apks
+          name: ts-studio-v0.7.0-project-storage-apks
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
