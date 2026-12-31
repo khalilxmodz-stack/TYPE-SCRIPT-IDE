@@ -169,8 +169,10 @@ class ProjectStorageManager(
         val flags = data.flags and (
             Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         )
-        if (flags and Intent.FLAG_GRANT_READ_URI_PERMISSION == 0) {
-            throw IOException("The selected folder did not grant read access.")
+        if (flags and Intent.FLAG_GRANT_READ_URI_PERMISSION == 0 ||
+            flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION == 0
+        ) {
+            throw IOException("The selected folder must grant both read and write access.")
         }
         activity.contentResolver.takePersistableUriPermission(uri, flags)
         preferences.edit().putString(KEY_SHARED_URI, uri.toString()).apply()
@@ -271,6 +273,10 @@ class ProjectStorageManager(
                         continue
                     }
                     val relative = segments.joinToString(File.separator)
+                    if (relative == "__tsstudio_backup__.txt") {
+                        zip.closeEntry()
+                        continue
+                    }
                     val destination = safeDestination(staging, relative)
                     if (entry.isDirectory) {
                         if (!destination.mkdirs() && !destination.isDirectory) {
@@ -355,6 +361,7 @@ class ProjectStorageManager(
     }
 
     private fun exportTreeToDocument(tree: DocumentFile) {
+        if (!tree.canWrite()) throw IOException("The linked shared folder does not grant write access.")
         val budget = TransferBudget()
         copyWorkspaceToDocument(workspace, tree, budget, 0)
     }
@@ -459,6 +466,7 @@ class ProjectStorageManager(
 
         val movedOld = mutableListOf<File>()
         var oldWorkspaceStaged = false
+        var committed = false
         try {
             for (old in workspace.listFiles() ?: emptyArray()) {
                 val saved = File(backup, old.name)
@@ -475,18 +483,25 @@ class ProjectStorageManager(
                     throw IOException("Unable to activate imported item: " + incoming.name)
                 }
             }
+            committed = true
         } catch (error: Exception) {
             if (oldWorkspaceStaged) {
                 for (current in workspace.listFiles() ?: emptyArray()) {
                     current.deleteRecursively()
                 }
             }
+            var restored = true
             for (saved in movedOld) {
-                saved.renameTo(File(workspace, saved.name))
+                if (!saved.renameTo(File(workspace, saved.name))) restored = false
+            }
+            if (!restored) {
+                throw IOException("Import failed and the previous workspace backup was kept at " + backup.name, error)
             }
             throw error
         } finally {
-            backup.deleteRecursively()
+            if (committed || (backup.listFiles()?.isEmpty() != false)) {
+                backup.deleteRecursively()
+            }
             staging.deleteRecursively()
         }
     }
