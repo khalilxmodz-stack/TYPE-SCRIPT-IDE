@@ -70,16 +70,16 @@ const NODE_GLOBALS = [
   "declare module 'node:net' { const value: any; export = value; }",
   "declare module 'node:tls' { const value: any; export = value; }",
   "declare module 'node:zlib' { const value: any; export = value; }"
-].join("\\n");
+].join("\n");
 
 function parse(raw) {
   try { return JSON.parse(raw); } catch { return { ok: false }; }
 }
 function normalize(name) {
-  return String(name || "").replace(/\\\\/g, "/").replace(/\\/+/g, "/");
+  return String(name || "").replace(/\\/g, "/").replace(/\/+/g, "/");
 }
 function isSource(name) {
-  return /\\.(?:[cm]?tsx?|jsx?|d\\.ts)$/i.test(name);
+  return /\.(?:[cm]?tsx?|jsx?|d\.ts)$/i.test(name);
 }
 
 export function createWorkspaceDiagnostics({ bridge, getOpenTabs, getActivePath, onStatus }) {
@@ -147,7 +147,7 @@ export function createWorkspaceDiagnostics({ bridge, getOpenTabs, getActivePath,
   }
 
   function directoryExists(directory) {
-    const name = normalize(directory).replace(/\\/$/, "");
+    const name = normalize(directory).replace(/\/$/, "");
     if (name === PROJECT_ROOT) return true;
     const prefix = name + "/";
     for (const file of knownFiles) if (file.startsWith(prefix)) return true;
@@ -188,7 +188,7 @@ export function createWorkspaceDiagnostics({ bridge, getOpenTabs, getActivePath,
     readDirectory: (directory) => [...knownFiles].filter((name) => name.startsWith(normalize(directory) + "/")),
     realpath: moduleHost.realpath,
     useCaseSensitiveFileNames: () => true,
-    getNewLine: () => "\\n",
+    getNewLine: () => "\n",
     resolveModuleNames(moduleNames, containingFile) {
       return moduleNames.map((name) =>
         ts.resolveModuleName(name, containingFile, options, moduleHost).resolvedModule
@@ -231,7 +231,7 @@ export function createWorkspaceDiagnostics({ bridge, getOpenTabs, getActivePath,
             : item.category === ts.DiagnosticCategory.Warning
               ? "warning"
               : "info",
-          message: ts.flattenDiagnosticMessageText(item.messageText, "\\n"),
+          message: ts.flattenDiagnosticMessageText(item.messageText, "\n"),
           source: "TypeScript TS" + item.code
         };
       });
