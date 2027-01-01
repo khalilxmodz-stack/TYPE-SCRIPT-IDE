@@ -69,6 +69,8 @@ const built = compiler.build();
 assert.equal(built.ok, true, "Valid project should compile.");
 assert.ok(written.has("dist/index.js"), "Compiler should emit the project entry.");
 assert.ok(written.has("dist/greet.js"), "Compiler should emit the imported module.");
+assert.match(written.get("dist/index.js") || "", /require\(["']\.\/greet["']\)/,
+  "The configured CommonJS module format should be preserved.");
 
 files.set("src/greet.ts", "export function greet(name: string): number { return name; }\n");
 const broken = compiler.check();

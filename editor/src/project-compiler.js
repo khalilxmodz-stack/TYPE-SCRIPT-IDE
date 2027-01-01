@@ -287,6 +287,7 @@ export function createProjectCompiler({ bridge, getOpenTabs = () => [], onProgre
             options.moduleResolution = ts.ModuleResolutionKind.NodeNext;
           } else {
             options.moduleResolution = ts.ModuleResolutionKind.Node10;
+            options.ignoreDeprecations = options.ignoreDeprecations || "6.0";
           }
         }
         projectReferences = parsed.projectReferences;
