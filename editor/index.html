@@ -25,6 +25,7 @@
           <button id="build-project-button" class="icon-button" aria-label="Build project" title="Compile TypeScript to dist/ (F7)">⚙<span class="button-label"> Build</span></button>
           <button id="save-button" class="icon-button save-button" aria-label="Save file" title="Save file">Save</button>
           <button id="run-button" class="run-button" disabled title="Run current TypeScript or JavaScript file">▶<span class="button-label"> Run</span></button>
+          <button id="debug-button" class="debug-button" disabled title="Debug current file with breakpoints">◆<span class="button-label"> Debug</span></button>
           <button id="stop-button" class="stop-button" hidden title="Stop running code">■<span class="button-label"> Stop</span></button>
           <button id="npm-button" class="icon-button npm-button" title="Manage npm packages">npm</button>
           <button id="terminal-button" class="icon-button terminal-button" title="Open terminal" aria-label="Open terminal">&gt;_</button>
@@ -80,6 +81,15 @@
                 <button id="background-button" class="terminal-action" type="button" disabled aria-pressed="false">Background</button>
                 <button id="hide-output-button" class="output-close" aria-label="Hide terminal" title="Hide terminal">×</button>
               </div>
+            </div>
+            <div id="debugger-controls" class="debugger-controls" hidden>
+              <span id="debugger-status" class="debugger-status">Debugger</span>
+              <button id="debug-pause-button" type="button" disabled>Pause</button>
+              <button id="debug-continue-button" type="button" disabled>Continue</button>
+              <button id="debug-step-over-button" type="button" disabled>Step Over</button>
+              <button id="debug-step-into-button" type="button" disabled>Step Into</button>
+              <button id="debug-step-out-button" type="button" disabled>Step Out</button>
+              <button id="debug-evaluate-button" type="button" disabled>Evaluate</button>
             </div>
             <div id="output-content" class="output-content" role="log" aria-live="polite">
               <div class="output-empty">Type help to see terminal commands, or run a file to start Node.js.</div>

@@ -37,6 +37,9 @@ jobs:
       - name: Test TypeScript project compiler and multi-file builds
         run: node scripts/test-project-compiler.mjs
 
+      - name: Test Node.js Inspector, breakpoints and resume
+        run: node scripts/test-node-debugger.mjs
+
       - name: Test terminal history and command parsing
         run: node scripts/test-terminal.mjs
 
@@ -166,7 +169,7 @@ jobs:
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: ts-studio-v0.7.0-project-storage-apks
+          name: ts-studio-v0.8.0-project-compiler-debugger-apks
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14

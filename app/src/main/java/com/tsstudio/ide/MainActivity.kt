@@ -38,6 +38,7 @@ class MainActivity : Activity() {
     private lateinit var nodeEvents: File
     private lateinit var nodeStatusFile: File
     private lateinit var projectStorage: ProjectStorageManager
+    private lateinit var debuggerSocket: NodeDebuggerSocket
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -139,8 +140,14 @@ class MainActivity : Activity() {
             }
         }
 
+        debuggerSocket = NodeDebuggerSocket(webView)
         setContentView(webView)
         webView.loadUrl("https://appassets.androidplatform.net/assets/editor/index.html")
+    }
+
+    override fun onDestroy() {
+        if (::debuggerSocket.isInitialized) debuggerSocket.disconnect()
+        super.onDestroy()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -391,8 +398,10 @@ server.listen(port, "0.0.0.0", () => {
                                 .put("action", "run")
                                 .put("entry", entryPath)
                                 .put("args", request.optJSONArray("args") ?: JSONArray())
+                                .put("debug", request.optBoolean("debug", false))
                         )
                     }
+                    "debug_start" -> enqueueNodeCommand(JSONObject().put("action", "debug_start"))
                     "stop" -> enqueueNodeCommand(JSONObject().put("action", "stop"))
                     "stdin" -> {
                         val input = request.optString("text")
@@ -545,6 +554,15 @@ server.listen(port, "0.0.0.0", () => {
                     .toString()
             }
         }
+
+        @JavascriptInterface
+        fun connectDebugger(url: String): String = debuggerSocket.connect(url)
+
+        @JavascriptInterface
+        fun sendDebuggerMessage(messageJson: String): String = debuggerSocket.send(messageJson)
+
+        @JavascriptInterface
+        fun disconnectDebugger(): String = debuggerSocket.disconnect()
 
         @JavascriptInterface
         fun importProjectFolder(): String = projectStorage.importProjectFolder()

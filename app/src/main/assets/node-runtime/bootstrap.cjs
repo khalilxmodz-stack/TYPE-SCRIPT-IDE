@@ -10,7 +10,7 @@ fs.mkdirSync(commands,{recursive:true});fs.mkdirSync(ipc,{recursive:true});
 if(!fs.existsSync(events))fs.writeFileSync(events,"");
 process.chdir(root);process.env.HOME=process.env.HOME||root;
 process.env.TS_STUDIO_PROJECT_ROOT=root;
-let activeRun=null,activeNpm=null,activeRunId=null,activeRunIsNpm=false,stoppingRunId=null,sequence=0;
+let activeRun=null,activeNpm=null,activeRunId=null,activeRunIsNpm=false,activeRunIsDebug=false,stoppingRunId=null,sequence=0;
 
 function status(state,message){
   try{fs.writeFileSync(statusFile,JSON.stringify({status:state,message:message||"",node:process.version,arch:process.arch,updatedAt:Date.now()}));}catch{}
@@ -92,11 +92,11 @@ function startWorker(entry,args,meta={}){
     emit(meta.isNpm?"npm_output":"run_error",{level:"error",text:"Another Node.js task is already running or stopping."});
     if(meta.isNpm)emit("npm_finished",{code:1});return false;
   }
-  const id=String(Date.now())+"-"+(++sequence);activeRunId=id;activeRunIsNpm=!!meta.isNpm;
+  const id=String(Date.now())+"-"+(++sequence);activeRunId=id;activeRunIsNpm=!!meta.isNpm;activeRunIsDebug=!!meta.debug;
   try{
-    activeRun=new Worker(runWorker,{stdin:true,workerData:{entry,root,runId:id,argv:[process.execPath,entry,...args.map(String)],env:meta.env||{}}});
+    activeRun=new Worker(runWorker,{stdin:true,workerData:{entry,root,runId:id,argv:[process.execPath,entry,...args.map(String)],env:meta.env||{},debug:!!meta.debug}});
   }catch(e){
-    activeRun=null;activeRunId=null;activeRunIsNpm=false;
+    activeRun=null;activeRunId=null;activeRunIsNpm=false;activeRunIsDebug=false;
     emit(meta.isNpm?"npm_output":"run_error",{level:"error",text:e.stack||e.message});
     if(meta.isNpm)emit("npm_finished",{code:1});return false;
   }
@@ -104,7 +104,8 @@ function startWorker(entry,args,meta={}){
   const worker=activeRun;
   worker.on("message",m=>{
     if(!m||typeof m!=="object")return;
-    if(m.type==="output")emit("run_output",{runId:id,level:m.level||"log",text:String(m.text||"").slice(0,12000)});
+    if(m.type==="debug_ready")emit("debug_ready",{runId:id,url:String(m.url||""),entryUrl:String(m.entryUrl||""),rootUrl:String(m.rootUrl||"")});
+    else if(m.type==="output")emit("run_output",{runId:id,level:m.level||"log",text:String(m.text||"").slice(0,12000)});
     else if(m.type==="error")emit("run_error",{runId:id,text:String(m.text||"Runtime error")});
     else if(m.type==="loaded")emit("system",{runId:id,text:"Entry module loaded."});
   });
@@ -113,13 +114,13 @@ function startWorker(entry,args,meta={}){
     if(activeRun===worker){activeRun=null;activeRunId=null;}
     const wasStopped=stoppingRunId===id;if(wasStopped)stoppingRunId=null;
     const finalCode=wasStopped?130:(Number(code)||0),wasNpm=activeRunIsNpm||!!meta.isNpm;
-    activeRunIsNpm=false;emit("run_finished",{runId:id,code:finalCode});
+    activeRunIsNpm=false;activeRunIsDebug=false;emit("run_finished",{runId:id,code:finalCode});
     if(wasNpm)emit("npm_finished",{code:finalCode});
   });
   return true;
 }
 function runProject(command){
-  try{startWorker(resolveEntry(command.entry),Array.isArray(command.args)?command.args:[]);}
+  try{startWorker(resolveEntry(command.entry),Array.isArray(command.args)?command.args:[],{debug:command.debug===true});}
   catch(e){emit("run_error",{text:e.message});}
 }
 function stopProject(){
@@ -131,7 +132,7 @@ function stopProject(){
     return;
   }
   if(!activeRun){emit("system",{text:"No Node.js task is running."});return;}
-  const worker=activeRun,id=activeRunId;activeRun=null;activeRunId=null;stoppingRunId=id;activeRunIsNpm=false;
+  const worker=activeRun,id=activeRunId;activeRun=null;activeRunId=null;stoppingRunId=id;activeRunIsNpm=false;activeRunIsDebug=false;
   worker.terminate().catch(()=>{});
 }
 function sendStdin(command){
@@ -199,6 +200,10 @@ function processCommand(c){
   if(!c||typeof c!=="object")return;
   switch(c.action){
     case "run":runProject(c);break;
+    case "debug_start":
+      if(activeRun&&activeRunIsDebug)activeRun.postMessage({type:"debug_start"});
+      else emit("system",{text:"No debugger session is waiting to start."});
+      break;
     case "stop":stopProject();break;
     case "stdin":
     case "stdin_eof":sendStdin(c);break;

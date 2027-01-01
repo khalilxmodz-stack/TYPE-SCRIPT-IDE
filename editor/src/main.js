@@ -61,6 +61,15 @@ const outputContent = document.querySelector("#output-content");
 const outputStatus = document.querySelector("#output-status");
 const runButton = document.querySelector("#run-button");
 const stopButton = document.querySelector("#stop-button");
+const debugButton = document.querySelector("#debug-button");
+const debuggerControls = document.querySelector("#debugger-controls");
+const debuggerStatus = document.querySelector("#debugger-status");
+const debugPauseButton = document.querySelector("#debug-pause-button");
+const debugContinueButton = document.querySelector("#debug-continue-button");
+const debugStepOverButton = document.querySelector("#debug-step-over-button");
+const debugStepIntoButton = document.querySelector("#debug-step-into-button");
+const debugStepOutButton = document.querySelector("#debug-step-out-button");
+const debugEvaluateButton = document.querySelector("#debug-evaluate-button");
 const nodeBridge = window.NodeBridge;
 const statusMessage = document.querySelector("#status-message");
 const diagnosticsStatus = document.querySelector("#diagnostics-status");
@@ -117,7 +126,44 @@ let nodeRuntimeReady = false;
 let nodePollTimer = null;
 let terminalCwd = "";
 let backgroundModeEnabled = false;
+let debuggerSession = null;
+let debuggerSequence = 1;
+const debuggerPending = new Map();
+const breakpointStorageKey = "ts-studio-breakpoints-v1";
+const breakpointsByFile = loadSavedBreakpoints();
 const MAX_OUTPUT_LINES = 500;
+
+function loadSavedBreakpoints() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(breakpointStorageKey) || "{}");
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return new Map();
+    return new Map(Object.entries(parsed).map(([file, lines]) => [
+      file,
+      new Set(Array.isArray(lines) ? lines.filter((line) =>
+        Number.isInteger(line) && line > 0 && line < 1000000
+      ) : [])
+    ]));
+  } catch {
+    return new Map();
+  }
+}
+
+function saveBreakpoints() {
+  try {
+    const value = {};
+    for (const [file, lines] of breakpointsByFile) {
+      if (lines.size) value[file] = [...lines].sort((a, b) => a - b);
+    }
+    localStorage.setItem(breakpointStorageKey, JSON.stringify(value));
+  } catch {
+    showToast("Unable to persist breakpoints on this device.");
+  }
+}
+
+function breakpointsFor(file) {
+  if (!breakpointsByFile.has(file)) breakpointsByFile.set(file, new Set());
+  return breakpointsByFile.get(file);
+}
 
 const defaultSettings = {
   theme: "midnight",
@@ -1045,6 +1091,257 @@ function clearOutput() {
   outputContent.append(empty);
 }
 
+
+function updateBreakpointGutter() {
+  if (!editorView || !activePath) return;
+  const lines = breakpointsFor(activePath);
+  for (const marker of editorView.dom.querySelectorAll(".cm-lineNumbers .cm-gutterElement")) {
+    const number = Number.parseInt(marker.textContent.trim(), 10);
+    const enabled = Number.isInteger(number) && lines.has(number);
+    marker.classList.toggle("cm-debug-breakpoint", enabled);
+    marker.setAttribute("aria-label", enabled ? "Remove breakpoint at line " + number : "Toggle breakpoint at line " + number);
+    marker.title = enabled ? "Breakpoint · line " + number : "Add breakpoint · line " + number;
+  }
+}
+
+function debuggerFileUrl(relativePath) {
+  if (!debuggerSession?.rootUrl) return null;
+  try {
+    const encoded = String(relativePath).split("/").map(encodeURIComponent).join("/");
+    return new URL(encoded, debuggerSession.rootUrl).href;
+  } catch {
+    return null;
+  }
+}
+
+function toggleBreakpoint(file, line) {
+  const lines = breakpointsFor(file);
+  if (lines.has(line)) {
+    lines.delete(line);
+    const id = debuggerSession?.breakpointIds?.get(file + ":" + line);
+    if (id && debuggerSession.connected) {
+      sendDebuggerCommand("Debugger.removeBreakpoint", { breakpointId: id }).catch(() => {});
+      debuggerSession.breakpointIds.delete(file + ":" + line);
+    }
+  } else {
+    lines.add(line);
+    if (debuggerSession?.connected && debuggerSession.initialized) {
+      installBreakpoint(file, line).catch((error) =>
+        appendOutput("error", "Breakpoint failed: " + error.message)
+      );
+    }
+  }
+  if (!lines.size) breakpointsByFile.delete(file);
+  saveBreakpoints();
+  updateBreakpointGutter();
+}
+
+async function installBreakpoint(file, line) {
+  if (!debuggerSession?.connected) return;
+  const key = file + ":" + line;
+  const url = debuggerFileUrl(file);
+  if (!url) throw new Error("The project file URL could not be resolved.");
+  const result = await sendDebuggerCommand("Debugger.setBreakpointByUrl", {
+    url,
+    lineNumber: line - 1,
+    columnNumber: 0
+  });
+  if (result.breakpointId) debuggerSession.breakpointIds.set(key, result.breakpointId);
+}
+
+function openPausedLocation(frame) {
+  if (!frame || !debuggerSession) return;
+  const scriptUrl = debuggerSession.scripts.get(String(frame.location?.scriptId || ""));
+  let relative = null;
+  try {
+    if (scriptUrl && scriptUrl.startsWith("file:")) {
+      const filePath = decodeURIComponent(new URL(scriptUrl).pathname);
+      const rootPath = decodeURIComponent(new URL(debuggerSession.rootUrl).pathname);
+      if (filePath.startsWith(rootPath)) relative = filePath.slice(rootPath.length);
+    }
+  } catch {
+    relative = null;
+  }
+  const line = Number(frame.location?.lineNumber ?? 0) + 1;
+  if (relative && relative.length && !relative.split("/").includes("..")) {
+    if (relative !== activePath) openFile(relative);
+    const editorLine = Math.min(Math.max(1, line), editorView.state.doc.lines);
+    const position = editorView.state.doc.line(editorLine).from;
+    editorView.dispatch({
+      selection: { anchor: position },
+      effects: EditorView.scrollIntoView(position, { y: "center" })
+    });
+    editorView.focus();
+    appendOutput("warning", "Paused at " + relative + ":" + line);
+  } else {
+    appendOutput("warning", "Paused at " + (scriptUrl || "unknown source") + ":" + line);
+  }
+}
+
+function syncDebuggerControls() {
+  const active = !!debuggerSession?.active;
+  if (debuggerControls) debuggerControls.hidden = !active;
+  const connected = !!debuggerSession?.connected;
+  const paused = !!debuggerSession?.paused;
+  if (debuggerStatus) {
+    debuggerStatus.textContent = !connected
+      ? (debuggerSession?.connecting ? "Connecting…" : "Debugger")
+      : (paused ? "Paused" : "Running");
+  }
+  if (debugPauseButton) debugPauseButton.disabled = !connected || paused;
+  if (debugContinueButton) debugContinueButton.disabled = !connected || !paused;
+  if (debugStepOverButton) debugStepOverButton.disabled = !connected || !paused;
+  if (debugStepIntoButton) debugStepIntoButton.disabled = !connected || !paused;
+  if (debugStepOutButton) debugStepOutButton.disabled = !connected || !paused;
+  if (debugEvaluateButton) debugEvaluateButton.disabled = !connected || !paused;
+  if (debugButton) debugButton.disabled = nodeTaskActive || !activeTab() || !supportedNodeFile(activeTab()?.path);
+}
+
+function sendDebuggerCommand(method, params = {}) {
+  if (!debuggerSession?.connected || !window.NodeBridge) {
+    return Promise.reject(new Error("Debugger is not connected."));
+  }
+  const id = debuggerSequence++;
+  const message = JSON.stringify({ id, method, params });
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      debuggerPending.delete(id);
+      reject(new Error("Debugger command timed out: " + method));
+    }, 12000);
+    debuggerPending.set(id, { resolve, reject, timer, method });
+    const result = parseNodeBridge(window.NodeBridge.sendDebuggerMessage(message));
+    if (!result.ok) {
+      window.clearTimeout(timer);
+      debuggerPending.delete(id);
+      reject(new Error(result.message || "Unable to send debugger command."));
+    }
+  });
+}
+
+async function initializeDebugger() {
+  if (!debuggerSession?.connected || debuggerSession.initialized) return;
+  await sendDebuggerCommand("Debugger.enable");
+  await sendDebuggerCommand("Runtime.enable");
+  const requested = [];
+  for (const [file, lines] of breakpointsByFile) {
+    for (const line of lines) requested.push([file, line]);
+  }
+  for (const [file, line] of requested) {
+    try { await installBreakpoint(file, line); }
+    catch (error) {
+      appendOutput("warning", "Could not set " + file + ":" + line + " · " + error.message);
+    }
+  }
+  debuggerSession.initialized = true;
+  appendOutput("success", "Debugger connected. " + requested.length + " breakpoint(s) restored.");
+  const started = parseNodeBridge(window.NodeBridge.sendCommand(JSON.stringify({ action: "debug_start" })));
+  if (!started.ok) throw new Error(started.message || "Unable to start the debugged program.");
+  setOutputStatus("Debugger running");
+  syncDebuggerControls();
+}
+
+window.tsStudioDebuggerConnected = (connected, error) => {
+  if (!debuggerSession) return;
+  debuggerSession.connecting = false;
+  debuggerSession.connected = !!connected;
+  if (!connected) {
+    for (const [id, item] of debuggerPending) {
+      window.clearTimeout(item.timer);
+      item.reject(new Error(error || "Debugger disconnected."));
+      debuggerPending.delete(id);
+    }
+    if (debuggerSession.active && error) appendOutput("error", "Debugger connection: " + error);
+    syncDebuggerControls();
+    return;
+  }
+  syncDebuggerControls();
+  initializeDebugger().catch((reason) => {
+    appendOutput("error", "Debugger initialization failed: " + reason.message);
+    stopExecution();
+  });
+};
+
+window.tsStudioDebuggerMessage = (raw) => {
+  let message;
+  try { message = JSON.parse(raw); } catch { return; }
+  if (message.id && debuggerPending.has(message.id)) {
+    const pending = debuggerPending.get(message.id);
+    debuggerPending.delete(message.id);
+    window.clearTimeout(pending.timer);
+    if (message.error) pending.reject(new Error(message.error.message || pending.method + " failed."));
+    else pending.resolve(message.result || {});
+    return;
+  }
+  if (!debuggerSession) return;
+  if (message.method === "Debugger.scriptParsed") {
+    const params = message.params || {};
+    if (params.scriptId && params.url) debuggerSession.scripts.set(String(params.scriptId), String(params.url));
+  } else if (message.method === "Debugger.paused") {
+    debuggerSession.paused = true;
+    const frames = message.params?.callFrames || [];
+    debuggerSession.callFrames = frames;
+    debuggerSession.callFrameId = frames[0]?.callFrameId || null;
+    openPausedLocation(frames[0]);
+    appendOutput("info", "Paused · " + frames.length + " stack frame(s)");
+    for (let i = 0; i < Math.min(frames.length, 8); i += 1) {
+      const frame = frames[i];
+      const url = debuggerSession.scripts.get(String(frame.location?.scriptId || "")) || "";
+      appendOutput("system", "#" + i + " " + (frame.functionName || "(anonymous)") +
+        " " + url + ":" + (Number(frame.location?.lineNumber ?? 0) + 1));
+    }
+    syncDebuggerControls();
+    setOutputStatus("Paused");
+  } else if (message.method === "Debugger.resumed") {
+    debuggerSession.paused = false;
+    debuggerSession.callFrameId = null;
+    debuggerSession.callFrames = [];
+    syncDebuggerControls();
+    setOutputStatus("Debugging");
+  } else if (message.method === "Runtime.exceptionThrown") {
+    const details = message.params?.exceptionDetails;
+    appendOutput("error", details?.text || "Unhandled exception in debuggee.");
+  }
+};
+
+function runDebugAction(method) {
+  if (!debuggerSession?.connected) return;
+  sendDebuggerCommand(method).catch((error) =>
+    appendOutput("error", "Debugger: " + error.message)
+  );
+}
+
+function evaluateDebuggerExpression() {
+  if (!debuggerSession?.paused || !debuggerSession.callFrameId) return;
+  const expression = window.prompt("Evaluate expression in the selected stack frame");
+  if (expression === null || !expression.trim()) return;
+  sendDebuggerCommand("Debugger.evaluateOnCallFrame", {
+    callFrameId: debuggerSession.callFrameId,
+    expression,
+    returnByValue: true,
+    generatePreview: true
+  }).then((result) => {
+    if (result.exceptionDetails) appendOutput("error", result.exceptionDetails.text || "Evaluation failed.");
+    else {
+      const remote = result.result || {};
+      appendOutput("success", "⟹ " +
+        (remote.value === undefined ? (remote.description || remote.type) : String(remote.value)));
+    }
+  }).catch((error) => appendOutput("error", "Evaluate: " + error.message));
+}
+
+function closeDebuggerSession() {
+  if (window.NodeBridge) {
+    try { window.NodeBridge.disconnectDebugger(); } catch {}
+  }
+  for (const [id, item] of debuggerPending) {
+    window.clearTimeout(item.timer);
+    item.reject(new Error("Debugger session ended."));
+    debuggerPending.delete(id);
+  }
+  debuggerSession = null;
+  syncDebuggerControls();
+}
+
 function appendOutput(level, message) {
   if (outputLineCount >= MAX_OUTPUT_LINES) {
     if (outputLineCount === MAX_OUTPUT_LINES) {
@@ -1079,6 +1376,7 @@ function supportedNodeFile(path) {
 function syncRunAvailability() {
   const tab = activeTab();
   runButton.disabled = !tab || !supportedNodeFile(tab.path) || nodeTaskActive;
+  if (debugButton) debugButton.disabled = !tab || !supportedNodeFile(tab.path) || nodeTaskActive;
   stopButton.hidden = !nodeTaskActive;
   stopButton.disabled = !nodeTaskActive;
   stdinInput.disabled = false;
@@ -1131,8 +1429,31 @@ function handleNodeEvent(event) {
       nodeRunActive = true;
       nodeTaskActive = true;
       setOutputStatus("Running");
-      appendOutput("system", "Running " + (event.entry || "project entry") + " with Node.js.");
+      appendOutput("system", "Running " + (event.entry || "project entry") +
+        (event.isDebug ? " with the debugger." : " with Node.js."));
+      if (event.isDebug && !debuggerSession) {
+        debuggerSession = {
+          active: true, connecting: true, connected: false, initialized: false,
+          paused: false, rootUrl: null, entryUrl: null, scripts: new Map(),
+          breakpointIds: new Map(), callFrames: [], callFrameId: null
+        };
+      }
+      syncDebuggerControls();
       syncRunAvailability();
+      break;
+
+    case "debug_ready":
+      if (!debuggerSession) break;
+      debuggerSession.rootUrl = event.rootUrl || null;
+      debuggerSession.entryUrl = event.entryUrl || null;
+      appendOutput("system", "Connecting to the local Node.js Inspector...");
+      {
+        const result = parseNodeBridge(window.NodeBridge.connectDebugger(event.url || ""));
+        if (!result.ok) {
+          appendOutput("error", result.message || "Unable to connect to debugger.");
+          stopExecution();
+        }
+      }
       break;
 
     case "run_output":
@@ -1152,6 +1473,7 @@ function handleNodeEvent(event) {
       if (backgroundModeEnabled) toggleBackgroundMode(false);
       setOutputStatus(event.code === 0 ? "Completed" : (event.code === 130 ? "Stopped" : "Exited"));
       appendOutput("system", "Node.js process finished with exit code " + event.code + ".");
+      if (debuggerSession) closeDebuggerSession();
       syncRunAvailability();
       break;
 
@@ -1305,7 +1627,7 @@ function runProjectCompilation(emit) {
 function checkProject() { runProjectCompilation(false); }
 function buildProject() { runProjectCompilation(true); }
 
-function runActiveFile() {
+function runActiveFile(debugMode = false) {
   const tab = activeTab();
   if (!tab || !editorView) {
     showToast("Open a Node.js project file first.");
@@ -1333,10 +1655,19 @@ function runActiveFile() {
   openOutputPanel();
   outputContent.replaceChildren();
   outputLineCount = 0;
-  appendOutput("system", "Starting embedded Node.js runtime...");
+  appendOutput("system", debugMode ? "Starting Node.js with the debugger..." : "Starting embedded Node.js runtime...");
+  if (debugMode) {
+    debuggerSession = {
+      active: true, connecting: true, connected: false, initialized: false,
+      paused: false, rootUrl: null, entryUrl: null, scripts: new Map(),
+      breakpointIds: new Map(), callFrames: [], callFrameId: null
+    };
+    syncDebuggerControls();
+  }
   setOutputStatus("Starting Node.js");
 
-  if (!sendNodeCommand({ action: "run", entry: tab.path, args: [] })) {
+  if (!sendNodeCommand({ action: "run", entry: tab.path, args: [], debug: debugMode })) {
+    if (debugMode) closeDebuggerSession();
     setOutputStatus("Failed");
     return;
   }
@@ -1746,6 +2077,7 @@ function initializeEditor() {
           tab.dirty = true;
           renderTabs();
           updateSaveStatus("Unsaved changes");
+          updateBreakpointGutter();
         }
         if (update.selectionSet) updateCursorPosition();
       })
@@ -1757,6 +2089,17 @@ function initializeEditor() {
     parent: document.querySelector("#editor")
   });
 
+  editorView.dom.addEventListener("click", (event) => {
+    const target = event.target instanceof Element
+      ? event.target.closest(".cm-lineNumbers .cm-gutterElement") : null;
+    if (!target || !activePath) return;
+    const line = Number.parseInt(target.textContent.trim(), 10);
+    if (!Number.isInteger(line) || line < 1) return;
+    event.preventDefault();
+    event.stopPropagation();
+    toggleBreakpoint(activePath, line);
+  });
+  updateBreakpointGutter();
   applySettings();
 }
 
@@ -1822,6 +2165,13 @@ runButton.addEventListener("click", runActiveFile);
 stopButton.addEventListener("click", stopExecution);
 document.querySelector("#check-project-button").addEventListener("click", checkProject);
 document.querySelector("#build-project-button").addEventListener("click", buildProject);
+debugButton.addEventListener("click", () => runActiveFile(true));
+debugPauseButton.addEventListener("click", () => runDebugAction("Debugger.pause"));
+debugContinueButton.addEventListener("click", () => runDebugAction("Debugger.resume"));
+debugStepOverButton.addEventListener("click", () => runDebugAction("Debugger.stepOver"));
+debugStepIntoButton.addEventListener("click", () => runDebugAction("Debugger.stepInto"));
+debugStepOutButton.addEventListener("click", () => runDebugAction("Debugger.stepOut"));
+debugEvaluateButton.addEventListener("click", evaluateDebuggerExpression);
 document.querySelector("#npm-button").addEventListener("click", manageNpmPackages);
 terminalButton.addEventListener("click", openTerminal);
 stdinForm.addEventListener("submit", sendStdin);
@@ -1874,6 +2224,11 @@ window.addEventListener("keydown", (event) => {
   if (event.key === "F5") {
     event.preventDefault();
     runActiveFile();
+  }
+  if (event.key === "F9") {
+    event.preventDefault();
+    const line = editorView.state.doc.lineAt(editorView.state.selection.main.head).number;
+    if (activePath) toggleBreakpoint(activePath, line);
   }
 
   if (event.key === "Escape") {
