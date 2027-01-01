@@ -2,15 +2,17 @@
 const fs=require("node:fs"),path=require("node:path");
 const {Worker}=require("node:worker_threads");
 const [rootArg,ipcArg,npmArg,statusArg]=process.argv.slice(2);
-const root=path.resolve(rootArg||process.cwd()),ipc=path.resolve(ipcArg||root);
+const root=fs.realpathSync(path.resolve(rootArg||process.cwd())),ipc=path.resolve(ipcArg||root);
 const npmCli=path.resolve(npmArg||""),statusFile=path.resolve(statusArg||path.join(ipc,"runtime-status.json"));
 const commands=path.join(ipc,"commands"),events=path.join(ipc,"events.ndjson");
 const runWorker=path.join(__dirname,"run-worker.cjs"),npmWorker=path.join(__dirname,"npm-worker.cjs");
+const gitWorker=path.join(__dirname,"git-worker.cjs");
+const gitPackageRoot=path.join(__dirname,"git/node_modules/isomorphic-git");
 fs.mkdirSync(commands,{recursive:true});fs.mkdirSync(ipc,{recursive:true});
 if(!fs.existsSync(events))fs.writeFileSync(events,"");
 process.chdir(root);process.env.HOME=process.env.HOME||root;
 process.env.TS_STUDIO_PROJECT_ROOT=root;
-let activeRun=null,activeNpm=null,activeRunId=null,activeRunIsNpm=false,stoppingRunId=null,sequence=0;
+let activeRun=null,activeNpm=null,activeGit=null,activeRunId=null,activeRunIsNpm=false,activeRunIsDebug=false,stoppingRunId=null,sequence=0;
 
 function status(state,message){
   try{fs.writeFileSync(statusFile,JSON.stringify({status:state,message:message||"",node:process.version,arch:process.arch,updatedAt:Date.now()}));}catch{}
@@ -88,23 +90,24 @@ function resolveScript(command,extraArgs){
   return{entry:resolveEntry(relative),args:[...tokens,...(Array.isArray(extraArgs)?extraArgs.map(String):[])]};
 }
 function startWorker(entry,args,meta={}){
-  if(activeRun||activeNpm||stoppingRunId){
+  if(activeRun||activeNpm||activeGit||stoppingRunId){
     emit(meta.isNpm?"npm_output":"run_error",{level:"error",text:"Another Node.js task is already running or stopping."});
     if(meta.isNpm)emit("npm_finished",{code:1});return false;
   }
-  const id=String(Date.now())+"-"+(++sequence);activeRunId=id;activeRunIsNpm=!!meta.isNpm;
+  const id=String(Date.now())+"-"+(++sequence);activeRunId=id;activeRunIsNpm=!!meta.isNpm;activeRunIsDebug=!!meta.debug;
   try{
-    activeRun=new Worker(runWorker,{stdin:true,workerData:{entry,root,runId:id,argv:[process.execPath,entry,...args.map(String)],env:meta.env||{}}});
+    activeRun=new Worker(runWorker,{stdin:true,workerData:{entry,root,runId:id,argv:[process.execPath,entry,...args.map(String)],env:meta.env||{},debug:!!meta.debug}});
   }catch(e){
-    activeRun=null;activeRunId=null;activeRunIsNpm=false;
+    activeRun=null;activeRunId=null;activeRunIsNpm=false;activeRunIsDebug=false;
     emit(meta.isNpm?"npm_output":"run_error",{level:"error",text:e.stack||e.message});
     if(meta.isNpm)emit("npm_finished",{code:1});return false;
   }
-  emit("run_started",{runId:id,entry:path.relative(root,entry),isNpm:!!meta.isNpm});
+  emit("run_started",{runId:id,entry:path.relative(root,entry),isNpm:!!meta.isNpm,isDebug:!!meta.debug});
   const worker=activeRun;
   worker.on("message",m=>{
     if(!m||typeof m!=="object")return;
-    if(m.type==="output")emit("run_output",{runId:id,level:m.level||"log",text:String(m.text||"").slice(0,12000)});
+    if(m.type==="debug_ready")emit("debug_ready",{runId:id,url:String(m.url||""),entryUrl:String(m.entryUrl||""),rootUrl:String(m.rootUrl||"")});
+    else if(m.type==="output")emit("run_output",{runId:id,level:m.level||"log",text:String(m.text||"").slice(0,12000)});
     else if(m.type==="error")emit("run_error",{runId:id,text:String(m.text||"Runtime error")});
     else if(m.type==="loaded")emit("system",{runId:id,text:"Entry module loaded."});
   });
@@ -113,16 +116,24 @@ function startWorker(entry,args,meta={}){
     if(activeRun===worker){activeRun=null;activeRunId=null;}
     const wasStopped=stoppingRunId===id;if(wasStopped)stoppingRunId=null;
     const finalCode=wasStopped?130:(Number(code)||0),wasNpm=activeRunIsNpm||!!meta.isNpm;
-    activeRunIsNpm=false;emit("run_finished",{runId:id,code:finalCode});
+    activeRunIsNpm=false;activeRunIsDebug=false;emit("run_finished",{runId:id,code:finalCode});
     if(wasNpm)emit("npm_finished",{code:finalCode});
   });
   return true;
 }
 function runProject(command){
-  try{startWorker(resolveEntry(command.entry),Array.isArray(command.args)?command.args:[]);}
+  try{startWorker(resolveEntry(command.entry),Array.isArray(command.args)?command.args:[],{debug:command.debug===true});}
   catch(e){emit("run_error",{text:e.message});}
 }
 function stopProject(){
+  if(activeGit){
+    const task=activeGit;activeGit=null;
+    task.finished=true;
+    emit("system",{text:"Git operation stopped by the user."});
+    emit("git_finished",{code:130,operation:task.operation});
+    task.worker.terminate().catch(()=>{});
+    return;
+  }
   if(activeNpm){
     const worker=activeNpm;activeNpm=null;
     emit("system",{text:"npm operation stopped by the user."});
@@ -131,7 +142,7 @@ function stopProject(){
     return;
   }
   if(!activeRun){emit("system",{text:"No Node.js task is running."});return;}
-  const worker=activeRun,id=activeRunId;activeRun=null;activeRunId=null;stoppingRunId=id;activeRunIsNpm=false;
+  const worker=activeRun,id=activeRunId;activeRun=null;activeRunId=null;stoppingRunId=id;activeRunIsNpm=false;activeRunIsDebug=false;
   worker.terminate().catch(()=>{});
 }
 function sendStdin(command){
@@ -167,7 +178,7 @@ function runNpmScript(packages){
   startWorker(resolved.entry,resolved.args,{isNpm:true,env});
 }
 function runNpm(command){
-  if(activeRun||activeNpm||stoppingRunId){emit("npm_output",{level:"error",text:"Stop the running project before changing packages."});emit("npm_finished",{code:1});return;}
+  if(activeRun||activeNpm||activeGit||stoppingRunId){emit("npm_output",{level:"error",text:"Stop the running project before changing packages."});emit("npm_finished",{code:1});return;}
   if(!fs.existsSync(npmCli)){emit("npm_output",{level:"error",text:"Bundled npm CLI is missing."});emit("npm_finished",{code:1});return;}
   const operation=String(command.operation||""),packages=Array.isArray(command.packages)?command.packages.map(String):[];
   if(operation==="run"||operation==="start"){runNpmScript(operation==="start"?["start",...packages]:packages);return;}
@@ -195,14 +206,66 @@ function runNpm(command){
   worker.on("error",e=>emit("npm_output",{level:"error",text:e.stack||e.message}));
   worker.on("exit",code=>{if(activeNpm!==worker)return;activeNpm=null;emit("npm_finished",{code:Number(code)||0});});
 }
+
+function runGit(command){
+  const operation=String(command.operation||"");
+  if(activeRun||activeNpm||activeGit||stoppingRunId){
+    emit("git_output",{level:"error",text:"Stop the active Node.js, npm or Git task before starting another Git operation."});
+    return;
+  }
+  if(!fs.existsSync(gitWorker)||!fs.existsSync(gitPackageRoot)){
+    emit("git_output",{level:"error",text:"The bundled Git runtime is missing. Reinstall or rebuild TS Studio."});
+    emit("git_finished",{code:1,operation});
+    return;
+  }
+  try{
+    const worker=new Worker(gitWorker,{workerData:{root,packageRoot:gitPackageRoot,command}});
+    activeGit={worker,operation,finished:false};
+  }catch(error){
+    activeGit=null;
+    emit("git_output",{level:"error",text:error.stack||error.message});
+    emit("git_finished",{code:1,operation});
+    return;
+  }
+  const task=activeGit;
+  const worker=task.worker;
+  emit("git_started",{operation});
+  worker.on("message",message=>{
+    if(!message||typeof message!=="object")return;
+    if(message.type==="started")emit("system",{text:"Git "+operation+" started."});
+    else if(message.type==="output")emit("git_output",{level:message.level||"info",text:String(message.text||"").slice(0,5000)});
+    else if(message.type==="result")emit("git_result",{operation,result:message.result||{}});
+    else if(message.type==="error")emit("git_output",{level:"error",text:String(message.message||"Git operation failed.")});
+    else if(message.type==="finished"){
+      task.finished=true;
+      if(activeGit===task)activeGit=null;
+      emit("git_finished",{operation,code:Number(message.code)||0});
+    }
+  });
+  worker.on("error",error=>{
+    emit("git_output",{level:"error",text:error.stack||error.message});
+  });
+  worker.on("exit",code=>{
+    if(task.finished)return;
+    task.finished=true;
+    if(activeGit===task)activeGit=null;
+    emit("git_finished",{operation,code:Number(code)||1});
+  });
+}
+
 function processCommand(c){
   if(!c||typeof c!=="object")return;
   switch(c.action){
     case "run":runProject(c);break;
+    case "debug_start":
+      if(activeRun&&activeRunIsDebug)activeRun.postMessage({type:"debug_start"});
+      else emit("system",{text:"No debugger session is waiting to start."});
+      break;
     case "stop":stopProject();break;
     case "stdin":
     case "stdin_eof":sendStdin(c);break;
     case "npm":runNpm(c);break;
+    case "git":runGit(c);break;
     default:emit("system",{text:"Unknown command ignored."});
   }
 }

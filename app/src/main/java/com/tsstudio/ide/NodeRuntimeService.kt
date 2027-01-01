@@ -109,8 +109,10 @@ class NodeRuntimeService : Service() {
         try {
             events.forEachLine(Charsets.UTF_8) { line ->
                 when {
-                    line.contains("\"type\":\"run_started\"") -> active = true
-                    line.contains("\"type\":\"run_finished\"") -> active = false
+                    line.contains("\"type\":\"run_started\"") ||
+                        line.contains("\"type\":\"git_started\"") -> active = true
+                    line.contains("\"type\":\"run_finished\"") ||
+                        line.contains("\"type\":\"git_finished\"") -> active = false
                 }
             }
         } catch (_: Exception) {
@@ -129,7 +131,9 @@ class NodeRuntimeService : Service() {
                 file.seek(eventCursor)
                 while (file.filePointer < length) {
                     val line = file.readLine() ?: break
-                    if (line.contains("\"type\":\"run_finished\"") || line.contains("\"type\":\"npm_finished\"")) {
+                    if (line.contains("\"type\":\"run_finished\"") ||
+                        line.contains("\"type\":\"npm_finished\"") ||
+                        line.contains("\"type\":\"git_finished\"")) {
                         eventCursor = file.filePointer
                         return true
                     }

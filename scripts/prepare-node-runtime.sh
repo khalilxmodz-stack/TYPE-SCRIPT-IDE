@@ -5,6 +5,7 @@ NODE_MOBILE_VERSION="24.22.1-0"
 NODE_MOBILE_URL="https://github.com/fogtape/nodejs-mobile/releases/download/v$NODE_MOBILE_VERSION/nodejs-mobile-android-$NODE_MOBILE_VERSION.zip"
 NODE_MOBILE_SHA256="d6fd9f610fe5d81fede8f0d400c5a62723247725a19831835f15abf4f0604250"
 NPM_VERSION="11.21.3"
+ISOMORPHIC_GIT_VERSION="1.47.3"
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -36,11 +37,20 @@ cp -a "$TMP/npm-runtime/node_modules" "$TMP/npm-runtime-assets/node_modules"
   zip -q -r "$ASSETS/npm-bundle.zip" node_modules
 )
 
+npm install --prefix "$TMP/git-runtime" --no-save --ignore-scripts --no-audit --no-fund "isomorphic-git@$ISOMORPHIC_GIT_VERSION"
+mkdir -p "$TMP/git-runtime-assets"
+cp -a "$TMP/git-runtime/node_modules" "$TMP/git-runtime-assets/node_modules"
+(
+  cd "$TMP/git-runtime-assets"
+  zip -q -r "$ASSETS/git-bundle.zip" node_modules
+)
+
 cat > "$ASSETS/runtime-info.json" <<EOF
 {
   "node": "24.22.1",
   "mobileBuild": "24.22.1-0",
   "npm": "$NPM_VERSION",
+  "isomorphicGit": "$ISOMORPHIC_GIT_VERSION",
   "flavor": "full",
   "source": "fogtape/nodejs-mobile",
   "archiveSha256": "$NODE_MOBILE_SHA256"
@@ -51,4 +61,5 @@ test -s "$JNI/armeabi-v7a/libnode.so"
 test -s "$JNI/arm64-v8a/libnode.so"
 test -s "$HEADERS/node.h"
 test -s "$ASSETS/npm-bundle.zip"
-echo "Prepared Node.js $NODE_MOBILE_VERSION, npm $NPM_VERSION, and ARMv7/ARM64 libnode.so."
+test -s "$ASSETS/git-bundle.zip"
+echo "Prepared Node.js $NODE_MOBILE_VERSION, npm $NPM_VERSION, isomorphic-git $ISOMORPHIC_GIT_VERSION, and ARMv7/ARM64 libnode.so."

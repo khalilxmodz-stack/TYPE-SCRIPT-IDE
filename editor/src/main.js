@@ -1,6 +1,7 @@
 import "./styles.css";
 import { lintGutter, linter } from "@codemirror/lint";
 import { createWorkspaceDiagnostics } from "./diagnostics.js";
+import { createProjectCompiler } from "./project-compiler.js";
 import { createCommandHistory, tokenizeTerminalCommand } from "./terminal.js";
 
 import "@fontsource/jetbrains-mono/400.css";
@@ -60,6 +61,21 @@ const outputContent = document.querySelector("#output-content");
 const outputStatus = document.querySelector("#output-status");
 const runButton = document.querySelector("#run-button");
 const stopButton = document.querySelector("#stop-button");
+const debugButton = document.querySelector("#debug-button");
+const debuggerControls = document.querySelector("#debugger-controls");
+const debuggerStatus = document.querySelector("#debugger-status");
+const debugPauseButton = document.querySelector("#debug-pause-button");
+const debugContinueButton = document.querySelector("#debug-continue-button");
+const debugStepOverButton = document.querySelector("#debug-step-over-button");
+const debugStepIntoButton = document.querySelector("#debug-step-into-button");
+const debugStepOutButton = document.querySelector("#debug-step-out-button");
+const debugEvaluateButton = document.querySelector("#debug-evaluate-button");
+const gitButton = document.querySelector("#git-button");
+const gitOverlay = document.querySelector("#git-overlay");
+const gitForm = document.querySelector("#git-form");
+const gitStatusText = document.querySelector("#git-status-text");
+const gitOperationSelect = document.querySelector("#git-operation");
+const gitTokenInput = document.querySelector("#git-token");
 const nodeBridge = window.NodeBridge;
 const statusMessage = document.querySelector("#status-message");
 const diagnosticsStatus = document.querySelector("#diagnostics-status");
@@ -85,6 +101,15 @@ const workspaceLinter = createWorkspaceDiagnostics({
   }
 });
 
+const projectCompiler = createProjectCompiler({
+  bridge,
+  getOpenTabs: () => openTabs,
+  onProgress: ({ phase, files }) => {
+    if (phase === "create-program") setOutputStatus("Checking " + files + " files");
+    else if (phase === "emit") setOutputStatus("Emitting JavaScript");
+  }
+});
+
 const themeCompartment = new Compartment();
 const fontCompartment = new Compartment();
 const wrapCompartment = new Compartment();
@@ -107,7 +132,44 @@ let nodeRuntimeReady = false;
 let nodePollTimer = null;
 let terminalCwd = "";
 let backgroundModeEnabled = false;
+let debuggerSession = null;
+let debuggerSequence = 1;
+const debuggerPending = new Map();
+const breakpointStorageKey = "ts-studio-breakpoints-v1";
+const breakpointsByFile = loadSavedBreakpoints();
 const MAX_OUTPUT_LINES = 500;
+
+function loadSavedBreakpoints() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(breakpointStorageKey) || "{}");
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return new Map();
+    return new Map(Object.entries(parsed).map(([file, lines]) => [
+      file,
+      new Set(Array.isArray(lines) ? lines.filter((line) =>
+        Number.isInteger(line) && line > 0 && line < 1000000
+      ) : [])
+    ]));
+  } catch {
+    return new Map();
+  }
+}
+
+function saveBreakpoints() {
+  try {
+    const value = {};
+    for (const [file, lines] of breakpointsByFile) {
+      if (lines.size) value[file] = [...lines].sort((a, b) => a - b);
+    }
+    localStorage.setItem(breakpointStorageKey, JSON.stringify(value));
+  } catch {
+    showToast("Unable to persist breakpoints on this device.");
+  }
+}
+
+function breakpointsFor(file) {
+  if (!breakpointsByFile.has(file)) breakpointsByFile.set(file, new Set());
+  return breakpointsByFile.get(file);
+}
 
 const defaultSettings = {
   theme: "midnight",
@@ -921,6 +983,114 @@ function queueTerminalNpm(args) {
   sendNodeCommand({ action: "npm", operation, packages: args });
 }
 
+
+function openGitPanel() {
+  if (!gitOverlay) return;
+  gitOverlay.classList.add("visible");
+  gitOverlay.setAttribute("aria-hidden", "false");
+  if (gitStatusText) gitStatusText.textContent = "Git runs locally inside this project's workspace.";
+}
+function closeGitPanel() {
+  if (!gitOverlay) return;
+  gitOverlay.classList.remove("visible");
+  gitOverlay.setAttribute("aria-hidden", "true");
+}
+function displayGitResult(operation, result) {
+  if (operation === "status" || result?.status?.files) {
+    const status = result.status || result;
+    appendOutput("success", "Branch: " + (status.branch || "(unknown)"));
+    const counts = status.counts || {};
+    appendOutput("info", "Staged " + (counts.staged || 0) +
+      " · Unstaged " + (counts.unstaged || 0) +
+      " · Untracked " + (counts.untracked || 0) +
+      " · Deleted " + (counts.deleted || 0));
+    for (const file of (status.files || [])) {
+      appendOutput(file.staged ? "success" : "log",
+        (file.staged ? "● " : "○ ") + file.state + "  " + file.path);
+    }
+    if ((status.total || 0) > (status.files || []).length) {
+      appendOutput("info", "Showing " + status.files.length + " of " + status.total + " changed files.");
+    }
+  } else if (operation === "log" && Array.isArray(result)) {
+    if (!result.length) appendOutput("info", "No commits yet.");
+    for (const item of result) {
+      const date = item.timestamp ? new Date(item.timestamp * 1000).toLocaleString() : "";
+      appendOutput("success", String(item.oid || "").slice(0, 10) + "  " + (item.message || "").split("\n")[0]);
+      appendOutput("system", "  " + (item.author?.name || "Unknown") + (date ? " · " + date : ""));
+    }
+  } else if (operation === "branches") {
+    appendOutput("success", "Current branch: " + (result.current || "(detached HEAD)"));
+    for (const name of result.branches || []) {
+      appendOutput(name === result.current ? "success" : "log",
+        (name === result.current ? "* " : "  ") + name);
+    }
+  } else if (operation === "remote_list" && Array.isArray(result)) {
+    if (!result.length) appendOutput("info", "No remotes configured.");
+    for (const item of result) appendOutput("log", item.remote + "  " + item.url);
+  } else {
+    const summary = result?.message || result?.oid || JSON.stringify(result);
+    appendOutput("success", String(summary || "Git operation completed."));
+    if (result?.oid) appendOutput("system", "Commit: " + result.oid);
+    if (result?.directory) appendOutput("system", "Folder: " + result.directory);
+  }
+}
+
+function runGitOperation(event) {
+  event?.preventDefault?.();
+  if (nodeTaskActive) {
+    showToast("Stop the current Node.js, npm or Git task first.");
+    return;
+  }
+  const operation = String(gitOperationSelect?.value || "status");
+  const directory = document.querySelector("#git-directory").value.trim() || ".";
+  const folder = document.querySelector("#git-folder").value.trim() || "repository";
+  const command = {
+    action: "git",
+    operation,
+    directory,
+    folder,
+    url: document.querySelector("#git-url").value.trim(),
+    remote: document.querySelector("#git-remote").value.trim() || "origin",
+    branch: document.querySelector("#git-branch").value.trim(),
+    createBranch: document.querySelector("#git-create-branch").checked,
+    message: document.querySelector("#git-commit-message").value,
+    authorName: document.querySelector("#git-author-name").value.trim(),
+    authorEmail: document.querySelector("#git-author-email").value.trim(),
+    username: document.querySelector("#git-username").value.trim(),
+    token: gitTokenInput.value
+  };
+  if (["clone", "remote_add", "fetch", "pull", "push"].includes(operation) &&
+      !command.url && ["clone", "remote_add"].includes(operation)) {
+    showToast("Enter an HTTPS repository URL.");
+    return;
+  }
+  if (operation === "commit" && (!command.message.trim() || !command.authorName || !command.authorEmail)) {
+    showToast("Commit requires a message, author name and author email.");
+    return;
+  }
+  if (operation === "pull" && (!command.authorName || !command.authorEmail)) {
+    showToast("Pull needs author name and email for merge metadata.");
+    return;
+  }
+
+  openOutputPanel();
+  outputContent.replaceChildren();
+  outputLineCount = 0;
+  appendOutput("system", "Git " + operation + " queued · /" + directory);
+  setOutputStatus("Git " + operation);
+  closeGitPanel();
+  const sent = sendNodeCommand(command);
+  // Access tokens are intentionally one-shot and never retained in local storage or project config.
+  if (gitTokenInput) gitTokenInput.value = "";
+  if (!sent) setOutputStatus("Git request failed");
+}
+
+window.tsStudioGitMessage = (message, success) => {
+  if (gitStatusText) gitStatusText.textContent = String(message || "");
+  if (!success && gitOverlay?.classList.contains("visible")) gitStatusText.textContent = "Git operation failed. See the Terminal.";
+  showToast(String(message || (success ? "Git operation completed." : "Git operation failed.")));
+};
+
 function executeTerminalCommand(source) {
   let parts;
   try { parts = tokenizeTerminalCommand(source); }
@@ -941,6 +1111,7 @@ function executeTerminalCommand(source) {
           "  run [file] [args]    Run a Node.js project file\n" +
           "  stop                 Stop the running program\n" +
           "  npm <operation>      install, uninstall, list, run, start\n" +
+          "  git status | init    Check or initialize the project Git repository\n" +
           "  clear                Clear terminal output\n" +
           "While a program is running, input is sent to process.stdin.\n" +
           "Use :stop, :clear or :help to control the terminal during execution.\n" +
@@ -987,6 +1158,11 @@ function executeTerminalCommand(source) {
         break;
       case "npm":
         queueTerminalNpm(parts);
+        break;
+      case "git":
+        if (parts[0] === "status") sendNodeCommand({ action: "git", operation: "status" });
+        else if (parts[0] === "init") sendNodeCommand({ action: "git", operation: "init" });
+        else showTerminalError("Use the Git panel for stage, commit, branch and remote operations.");
         break;
       case "background":
         toggleBackgroundMode(parts[0] !== "off");
@@ -1035,6 +1211,257 @@ function clearOutput() {
   outputContent.append(empty);
 }
 
+
+function updateBreakpointGutter() {
+  if (!editorView || !activePath) return;
+  const lines = breakpointsFor(activePath);
+  for (const marker of editorView.dom.querySelectorAll(".cm-lineNumbers .cm-gutterElement")) {
+    const number = Number.parseInt(marker.textContent.trim(), 10);
+    const enabled = Number.isInteger(number) && lines.has(number);
+    marker.classList.toggle("cm-debug-breakpoint", enabled);
+    marker.setAttribute("aria-label", enabled ? "Remove breakpoint at line " + number : "Toggle breakpoint at line " + number);
+    marker.title = enabled ? "Breakpoint · line " + number : "Add breakpoint · line " + number;
+  }
+}
+
+function debuggerFileUrl(relativePath) {
+  if (!debuggerSession?.rootUrl) return null;
+  try {
+    const encoded = String(relativePath).split("/").map(encodeURIComponent).join("/");
+    return new URL(encoded, debuggerSession.rootUrl).href;
+  } catch {
+    return null;
+  }
+}
+
+function toggleBreakpoint(file, line) {
+  const lines = breakpointsFor(file);
+  if (lines.has(line)) {
+    lines.delete(line);
+    const id = debuggerSession?.breakpointIds?.get(file + ":" + line);
+    if (id && debuggerSession.connected) {
+      sendDebuggerCommand("Debugger.removeBreakpoint", { breakpointId: id }).catch(() => {});
+      debuggerSession.breakpointIds.delete(file + ":" + line);
+    }
+  } else {
+    lines.add(line);
+    if (debuggerSession?.connected && debuggerSession.initialized) {
+      installBreakpoint(file, line).catch((error) =>
+        appendOutput("error", "Breakpoint failed: " + error.message)
+      );
+    }
+  }
+  if (!lines.size) breakpointsByFile.delete(file);
+  saveBreakpoints();
+  updateBreakpointGutter();
+}
+
+async function installBreakpoint(file, line) {
+  if (!debuggerSession?.connected) return;
+  const key = file + ":" + line;
+  const url = debuggerFileUrl(file);
+  if (!url) throw new Error("The project file URL could not be resolved.");
+  const result = await sendDebuggerCommand("Debugger.setBreakpointByUrl", {
+    url,
+    lineNumber: line - 1,
+    columnNumber: 0
+  });
+  if (result.breakpointId) debuggerSession.breakpointIds.set(key, result.breakpointId);
+}
+
+function openPausedLocation(frame) {
+  if (!frame || !debuggerSession) return;
+  const scriptUrl = debuggerSession.scripts.get(String(frame.location?.scriptId || ""));
+  let relative = null;
+  try {
+    if (scriptUrl && scriptUrl.startsWith("file:")) {
+      const filePath = decodeURIComponent(new URL(scriptUrl).pathname);
+      const rootPath = decodeURIComponent(new URL(debuggerSession.rootUrl).pathname);
+      if (filePath.startsWith(rootPath)) relative = filePath.slice(rootPath.length);
+    }
+  } catch {
+    relative = null;
+  }
+  const line = Number(frame.location?.lineNumber ?? 0) + 1;
+  if (relative && relative.length && !relative.split("/").includes("..")) {
+    if (relative !== activePath) openFile(relative);
+    const editorLine = Math.min(Math.max(1, line), editorView.state.doc.lines);
+    const position = editorView.state.doc.line(editorLine).from;
+    editorView.dispatch({
+      selection: { anchor: position },
+      effects: EditorView.scrollIntoView(position, { y: "center" })
+    });
+    editorView.focus();
+    appendOutput("warning", "Paused at " + relative + ":" + line);
+  } else {
+    appendOutput("warning", "Paused at " + (scriptUrl || "unknown source") + ":" + line);
+  }
+}
+
+function syncDebuggerControls() {
+  const active = !!debuggerSession?.active;
+  if (debuggerControls) debuggerControls.hidden = !active;
+  const connected = !!debuggerSession?.connected;
+  const paused = !!debuggerSession?.paused;
+  if (debuggerStatus) {
+    debuggerStatus.textContent = !connected
+      ? (debuggerSession?.connecting ? "Connecting…" : "Debugger")
+      : (paused ? "Paused" : "Running");
+  }
+  if (debugPauseButton) debugPauseButton.disabled = !connected || paused;
+  if (debugContinueButton) debugContinueButton.disabled = !connected || !paused;
+  if (debugStepOverButton) debugStepOverButton.disabled = !connected || !paused;
+  if (debugStepIntoButton) debugStepIntoButton.disabled = !connected || !paused;
+  if (debugStepOutButton) debugStepOutButton.disabled = !connected || !paused;
+  if (debugEvaluateButton) debugEvaluateButton.disabled = !connected || !paused;
+  if (debugButton) debugButton.disabled = nodeTaskActive || !activeTab() || !supportedNodeFile(activeTab()?.path);
+}
+
+function sendDebuggerCommand(method, params = {}) {
+  if (!debuggerSession?.connected || !window.NodeBridge) {
+    return Promise.reject(new Error("Debugger is not connected."));
+  }
+  const id = debuggerSequence++;
+  const message = JSON.stringify({ id, method, params });
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      debuggerPending.delete(id);
+      reject(new Error("Debugger command timed out: " + method));
+    }, 12000);
+    debuggerPending.set(id, { resolve, reject, timer, method });
+    const result = parseNodeBridge(window.NodeBridge.sendDebuggerMessage(message));
+    if (!result.ok) {
+      window.clearTimeout(timer);
+      debuggerPending.delete(id);
+      reject(new Error(result.message || "Unable to send debugger command."));
+    }
+  });
+}
+
+async function initializeDebugger() {
+  if (!debuggerSession?.connected || debuggerSession.initialized) return;
+  await sendDebuggerCommand("Debugger.enable");
+  await sendDebuggerCommand("Runtime.enable");
+  const requested = [];
+  for (const [file, lines] of breakpointsByFile) {
+    for (const line of lines) requested.push([file, line]);
+  }
+  for (const [file, line] of requested) {
+    try { await installBreakpoint(file, line); }
+    catch (error) {
+      appendOutput("warning", "Could not set " + file + ":" + line + " · " + error.message);
+    }
+  }
+  debuggerSession.initialized = true;
+  appendOutput("success", "Debugger connected. " + requested.length + " breakpoint(s) restored.");
+  const started = parseNodeBridge(window.NodeBridge.sendCommand(JSON.stringify({ action: "debug_start" })));
+  if (!started.ok) throw new Error(started.message || "Unable to start the debugged program.");
+  setOutputStatus("Debugger running");
+  syncDebuggerControls();
+}
+
+window.tsStudioDebuggerConnected = (connected, error) => {
+  if (!debuggerSession) return;
+  debuggerSession.connecting = false;
+  debuggerSession.connected = !!connected;
+  if (!connected) {
+    for (const [id, item] of debuggerPending) {
+      window.clearTimeout(item.timer);
+      item.reject(new Error(error || "Debugger disconnected."));
+      debuggerPending.delete(id);
+    }
+    if (debuggerSession.active && error) appendOutput("error", "Debugger connection: " + error);
+    syncDebuggerControls();
+    return;
+  }
+  syncDebuggerControls();
+  initializeDebugger().catch((reason) => {
+    appendOutput("error", "Debugger initialization failed: " + reason.message);
+    stopExecution();
+  });
+};
+
+window.tsStudioDebuggerMessage = (raw) => {
+  let message;
+  try { message = JSON.parse(raw); } catch { return; }
+  if (message.id && debuggerPending.has(message.id)) {
+    const pending = debuggerPending.get(message.id);
+    debuggerPending.delete(message.id);
+    window.clearTimeout(pending.timer);
+    if (message.error) pending.reject(new Error(message.error.message || pending.method + " failed."));
+    else pending.resolve(message.result || {});
+    return;
+  }
+  if (!debuggerSession) return;
+  if (message.method === "Debugger.scriptParsed") {
+    const params = message.params || {};
+    if (params.scriptId && params.url) debuggerSession.scripts.set(String(params.scriptId), String(params.url));
+  } else if (message.method === "Debugger.paused") {
+    debuggerSession.paused = true;
+    const frames = message.params?.callFrames || [];
+    debuggerSession.callFrames = frames;
+    debuggerSession.callFrameId = frames[0]?.callFrameId || null;
+    openPausedLocation(frames[0]);
+    appendOutput("info", "Paused · " + frames.length + " stack frame(s)");
+    for (let i = 0; i < Math.min(frames.length, 8); i += 1) {
+      const frame = frames[i];
+      const url = debuggerSession.scripts.get(String(frame.location?.scriptId || "")) || "";
+      appendOutput("system", "#" + i + " " + (frame.functionName || "(anonymous)") +
+        " " + url + ":" + (Number(frame.location?.lineNumber ?? 0) + 1));
+    }
+    syncDebuggerControls();
+    setOutputStatus("Paused");
+  } else if (message.method === "Debugger.resumed") {
+    debuggerSession.paused = false;
+    debuggerSession.callFrameId = null;
+    debuggerSession.callFrames = [];
+    syncDebuggerControls();
+    setOutputStatus("Debugging");
+  } else if (message.method === "Runtime.exceptionThrown") {
+    const details = message.params?.exceptionDetails;
+    appendOutput("error", details?.text || "Unhandled exception in debuggee.");
+  }
+};
+
+function runDebugAction(method) {
+  if (!debuggerSession?.connected) return;
+  sendDebuggerCommand(method).catch((error) =>
+    appendOutput("error", "Debugger: " + error.message)
+  );
+}
+
+function evaluateDebuggerExpression() {
+  if (!debuggerSession?.paused || !debuggerSession.callFrameId) return;
+  const expression = window.prompt("Evaluate expression in the selected stack frame");
+  if (expression === null || !expression.trim()) return;
+  sendDebuggerCommand("Debugger.evaluateOnCallFrame", {
+    callFrameId: debuggerSession.callFrameId,
+    expression,
+    returnByValue: true,
+    generatePreview: true
+  }).then((result) => {
+    if (result.exceptionDetails) appendOutput("error", result.exceptionDetails.text || "Evaluation failed.");
+    else {
+      const remote = result.result || {};
+      appendOutput("success", "⟹ " +
+        (remote.value === undefined ? (remote.description || remote.type) : String(remote.value)));
+    }
+  }).catch((error) => appendOutput("error", "Evaluate: " + error.message));
+}
+
+function closeDebuggerSession() {
+  if (window.NodeBridge) {
+    try { window.NodeBridge.disconnectDebugger(); } catch {}
+  }
+  for (const [id, item] of debuggerPending) {
+    window.clearTimeout(item.timer);
+    item.reject(new Error("Debugger session ended."));
+    debuggerPending.delete(id);
+  }
+  debuggerSession = null;
+  syncDebuggerControls();
+}
+
 function appendOutput(level, message) {
   if (outputLineCount >= MAX_OUTPUT_LINES) {
     if (outputLineCount === MAX_OUTPUT_LINES) {
@@ -1069,6 +1496,7 @@ function supportedNodeFile(path) {
 function syncRunAvailability() {
   const tab = activeTab();
   runButton.disabled = !tab || !supportedNodeFile(tab.path) || nodeTaskActive;
+  if (debugButton) debugButton.disabled = !tab || !supportedNodeFile(tab.path) || nodeTaskActive;
   stopButton.hidden = !nodeTaskActive;
   stopButton.disabled = !nodeTaskActive;
   stdinInput.disabled = false;
@@ -1121,8 +1549,31 @@ function handleNodeEvent(event) {
       nodeRunActive = true;
       nodeTaskActive = true;
       setOutputStatus("Running");
-      appendOutput("system", "Running " + (event.entry || "project entry") + " with Node.js.");
+      appendOutput("system", "Running " + (event.entry || "project entry") +
+        (event.isDebug ? " with the debugger." : " with Node.js."));
+      if (event.isDebug && !debuggerSession) {
+        debuggerSession = {
+          active: true, connecting: true, connected: false, initialized: false,
+          paused: false, rootUrl: null, entryUrl: null, scripts: new Map(),
+          breakpointIds: new Map(), callFrames: [], callFrameId: null
+        };
+      }
+      syncDebuggerControls();
       syncRunAvailability();
+      break;
+
+    case "debug_ready":
+      if (!debuggerSession) break;
+      debuggerSession.rootUrl = event.rootUrl || null;
+      debuggerSession.entryUrl = event.entryUrl || null;
+      appendOutput("system", "Connecting to the local Node.js Inspector...");
+      {
+        const result = parseNodeBridge(window.NodeBridge.connectDebugger(event.url || ""));
+        if (!result.ok) {
+          appendOutput("error", result.message || "Unable to connect to debugger.");
+          stopExecution();
+        }
+      }
       break;
 
     case "run_output":
@@ -1142,6 +1593,7 @@ function handleNodeEvent(event) {
       if (backgroundModeEnabled) toggleBackgroundMode(false);
       setOutputStatus(event.code === 0 ? "Completed" : (event.code === 130 ? "Stopped" : "Exited"));
       appendOutput("system", "Node.js process finished with exit code " + event.code + ".");
+      if (debuggerSession) closeDebuggerSession();
       syncRunAvailability();
       break;
 
@@ -1163,6 +1615,40 @@ function handleNodeEvent(event) {
         event.code === 0 ? "success" : "error",
         "npm finished with exit code " + event.code + "."
       );
+      syncRunAvailability();
+      break;
+
+    case "git_started":
+      nodeTaskActive = true;
+      setOutputStatus("Git " + (event.operation || "operation"));
+      appendOutput("system", "Git " + (event.operation || "operation") + " started.");
+      syncRunAvailability();
+      break;
+
+    case "git_output":
+      appendOutput(event.level || "info", event.text || "");
+      break;
+
+    case "git_result":
+      displayGitResult(event.operation || "", event.result || {});
+      if (event.operation === "clone") {
+        renderTree();
+        const clonedPath = event.result?.directory;
+        if (clonedPath) {
+          expandedFolders.add(clonedPath);
+          selectedEntryPath = clonedPath;
+          selectedEntryIsDirectory = true;
+          renderTree();
+        }
+      }
+      break;
+
+    case "git_finished":
+      nodeTaskActive = false;
+      setOutputStatus(event.code === 0 ? "Git completed" : (event.code === 130 ? "Git stopped" : "Git failed"));
+      appendOutput(event.code === 0 ? "success" : "error",
+        "Git " + (event.operation || "operation") + " finished with exit code " + event.code + ".");
+      if (event.code === 0 && gitStatusText) gitStatusText.textContent = "Last Git operation: " + (event.operation || "completed");
       syncRunAvailability();
       break;
 
@@ -1199,7 +1685,103 @@ function startNodePolling() {
   nodePollTimer = window.setInterval(pollNodeEvents, 350);
 }
 
-function runActiveFile() {
+
+function goToDefinition() {
+  if (!editorView || !activePath) return;
+  const position = editorView.state.selection.main.head;
+  const target = workspaceLinter.definition(editorView, position);
+  if (!target) {
+    showToast("No project definition found at the current position.");
+    return;
+  }
+  if (target.path !== activePath) openFile(target.path);
+  const length = editorView.state.doc.length;
+  const from = Math.max(0, Math.min(length, target.from));
+  const to = Math.max(from, Math.min(length, target.to));
+  editorView.dispatch({
+    selection: { anchor: from, head: to },
+    effects: EditorView.scrollIntoView(from, { y: "center" })
+  });
+  editorView.focus();
+}
+
+function findSymbolReferences() {
+  if (!editorView || !activePath) return;
+  const position = editorView.state.selection.main.head;
+  const references = workspaceLinter.references(editorView, position);
+  openOutputPanel();
+  outputContent.replaceChildren();
+  outputLineCount = 0;
+  appendOutput("system", "References: " + references.length);
+  for (const item of references) {
+    appendOutput(item.isDefinition ? "success" : "log",
+      item.path + ":" + item.line + ":" + item.column +
+      (item.isDefinition ? " · definition" : ""));
+  }
+  if (!references.length) appendOutput("info", "No project references found.");
+  setOutputStatus(references.length + " reference(s)");
+}
+
+function runProjectCompilation(emit) {
+  if (!bridge || !editorView) return;
+  if (nodeTaskActive) {
+    showToast("Stop the running Node.js or npm task before building the project.");
+    return;
+  }
+  for (const tab of openTabs) {
+    if (tab.dirty && !saveTab(tab, true)) {
+      showToast("Unable to save " + tab.path + ". Project compilation was cancelled.");
+      return;
+    }
+  }
+  renderTabs();
+  renderTree();
+  openOutputPanel();
+  outputContent.replaceChildren();
+  outputLineCount = 0;
+  appendOutput("system", (emit ? "TypeScript build" : "Project type check") +
+    " started · TypeScript " + projectCompiler.getCompilerVersion());
+  setOutputStatus("Compiling");
+  statusMessage.textContent = emit ? "Building project..." : "Checking project...";
+  window.setTimeout(() => {
+    try {
+      const result = projectCompiler.compile({ emit });
+      for (const item of result.diagnostics) {
+        appendOutput(item.severity,
+          item.file + ":" + item.line + ":" + item.column + " · TS" +
+          item.code + ": " + item.message);
+      }
+      if (result.writeError) appendOutput("error", result.writeError);
+      if (result.written.length) {
+        appendOutput("success", "Generated " + result.written.length + " file(s) in dist/.");
+        for (const file of result.written) appendOutput("log", "  " + file);
+      }
+      const summary = result.errors + " error(s), " + result.warnings +
+        " warning(s) · " + result.files + " source file(s)";
+      appendOutput(result.ok ? "success" : "error",
+        (emit ? "Build" : "Project check") +
+        (result.ok ? " succeeded" : " failed") + " · " + summary);
+      setOutputStatus(result.ok ? (emit ? "Build succeeded" : "No project errors") : "Problems found");
+      statusMessage.textContent = result.ok ? (emit ? "Build succeeded" : "Project checked") : "Project errors";
+      diagnosticsStatus.textContent = result.errors + " errors · " + result.warnings + " warnings";
+      diagnosticsStatus.classList.toggle("has-errors", result.errors > 0);
+      diagnosticsStatus.classList.toggle("has-warnings", result.warnings > 0);
+      if (emit && result.ok && result.written.length) showToast("TypeScript build completed. Output is in dist/.");
+      else if (result.ok) showToast("Project check completed.");
+      else showToast("Project compilation found errors. See the terminal.");
+    } catch (error) {
+      const message = error && error.message ? error.message : String(error);
+      appendOutput("error", message);
+      setOutputStatus("Compiler failed");
+      statusMessage.textContent = "Compiler failed";
+      showToast("Project compiler failed. See the terminal.");
+    }
+  }, 30);
+}
+function checkProject() { runProjectCompilation(false); }
+function buildProject() { runProjectCompilation(true); }
+
+function runActiveFile(debugMode = false) {
   const tab = activeTab();
   if (!tab || !editorView) {
     showToast("Open a Node.js project file first.");
@@ -1227,10 +1809,19 @@ function runActiveFile() {
   openOutputPanel();
   outputContent.replaceChildren();
   outputLineCount = 0;
-  appendOutput("system", "Starting embedded Node.js runtime...");
+  appendOutput("system", debugMode ? "Starting Node.js with the debugger..." : "Starting embedded Node.js runtime...");
+  if (debugMode) {
+    debuggerSession = {
+      active: true, connecting: true, connected: false, initialized: false,
+      paused: false, rootUrl: null, entryUrl: null, scripts: new Map(),
+      breakpointIds: new Map(), callFrames: [], callFrameId: null
+    };
+    syncDebuggerControls();
+  }
   setOutputStatus("Starting Node.js");
 
-  if (!sendNodeCommand({ action: "run", entry: tab.path, args: [] })) {
+  if (!sendNodeCommand({ action: "run", entry: tab.path, args: [], debug: debugMode })) {
+    if (debugMode) closeDebuggerSession();
     setOutputStatus("Failed");
     return;
   }
@@ -1640,6 +2231,7 @@ function initializeEditor() {
           tab.dirty = true;
           renderTabs();
           updateSaveStatus("Unsaved changes");
+          updateBreakpointGutter();
         }
         if (update.selectionSet) updateCursorPosition();
       })
@@ -1651,6 +2243,17 @@ function initializeEditor() {
     parent: document.querySelector("#editor")
   });
 
+  editorView.dom.addEventListener("click", (event) => {
+    const target = event.target instanceof Element
+      ? event.target.closest(".cm-lineNumbers .cm-gutterElement") : null;
+    if (!target || !activePath) return;
+    const line = Number.parseInt(target.textContent.trim(), 10);
+    if (!Number.isInteger(line) || line < 1) return;
+    event.preventDefault();
+    event.stopPropagation();
+    toggleBreakpoint(activePath, line);
+  });
+  updateBreakpointGutter();
   applySettings();
 }
 
@@ -1714,6 +2317,22 @@ entryMenuOverlay.addEventListener("click", (event) => {
 
 runButton.addEventListener("click", runActiveFile);
 stopButton.addEventListener("click", stopExecution);
+document.querySelector("#check-project-button").addEventListener("click", checkProject);
+document.querySelector("#build-project-button").addEventListener("click", buildProject);
+debugButton.addEventListener("click", () => runActiveFile(true));
+debugPauseButton.addEventListener("click", () => runDebugAction("Debugger.pause"));
+debugContinueButton.addEventListener("click", () => runDebugAction("Debugger.resume"));
+debugStepOverButton.addEventListener("click", () => runDebugAction("Debugger.stepOver"));
+debugStepIntoButton.addEventListener("click", () => runDebugAction("Debugger.stepInto"));
+debugStepOutButton.addEventListener("click", () => runDebugAction("Debugger.stepOut"));
+debugEvaluateButton.addEventListener("click", evaluateDebuggerExpression);
+gitButton.addEventListener("click", openGitPanel);
+document.querySelector("#git-close-button").addEventListener("click", closeGitPanel);
+document.querySelector("#git-cancel-button").addEventListener("click", closeGitPanel);
+gitOverlay.addEventListener("click", (event) => {
+  if (event.target === gitOverlay) closeGitPanel();
+});
+gitForm.addEventListener("submit", runGitOperation);
 document.querySelector("#npm-button").addEventListener("click", manageNpmPackages);
 terminalButton.addEventListener("click", openTerminal);
 stdinForm.addEventListener("submit", sendStdin);
@@ -1748,15 +2367,36 @@ window.addEventListener("keydown", (event) => {
     closeTab(activePath);
   }
 
+  if (event.key === "F12" && event.shiftKey) {
+    event.preventDefault();
+    findSymbolReferences();
+  } else if (event.key === "F12") {
+    event.preventDefault();
+    goToDefinition();
+  }
+  if (event.key === "F6") {
+    event.preventDefault();
+    checkProject();
+  }
+  if (event.key === "F7") {
+    event.preventDefault();
+    buildProject();
+  }
   if (event.key === "F5") {
     event.preventDefault();
     runActiveFile();
+  }
+  if (event.key === "F9") {
+    event.preventDefault();
+    const line = editorView.state.doc.lineAt(editorView.state.selection.main.head).number;
+    if (activePath) toggleBreakpoint(activePath, line);
   }
 
   if (event.key === "Escape") {
     closeSettings();
     closeEntryMenu();
     closeProjectActions();
+    closeGitPanel();
   }
 });
 

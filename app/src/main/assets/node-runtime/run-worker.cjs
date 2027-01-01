@@ -47,7 +47,48 @@ async function execute(){
   else{delete require.cache[entry];Module._load(entry,null,true);}
   parentPort.postMessage({type:"loaded"});
 }
-execute().catch(error=>{
+async function waitForDebuggerStart(){
+  const inspector=require("node:inspector");
+  inspector.open(0,"127.0.0.1",false);
+  const url=inspector.url();
+  if(!url)throw new Error("Node.js Inspector did not provide a local WebSocket endpoint.");
+  parentPort.ref();
+  parentPort.postMessage({
+    type:"debug_ready",
+    url,
+    entryUrl:pathToFileURL(entry).href,
+    rootUrl:pathToFileURL(root+path.sep).href
+  });
+  await new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>{
+      parentPort.off("message",onMessage);
+      reject(new Error("Debugger did not connect and start the program within 90 seconds."));
+    },90000);
+    const onMessage=(message)=>{
+      if(message&&message.type==="debug_start"){
+        clearTimeout(timer);
+        parentPort.off("message",onMessage);
+        resolve();
+      }
+    };
+    parentPort.on("message",onMessage);
+  });
+  parentPort.unref();
+  return inspector;
+}
+
+async function start(){
+  let inspector=null;
+  try{
+    if(workerData.debug)inspector=await waitForDebuggerStart();
+    await execute();
+  }finally{
+    if(inspector){
+      try{inspector.close();}catch{}
+    }
+  }
+}
+start().catch(error=>{
   parentPort.postMessage({type:"error",text:error&&(error.stack||error.message)||String(error)});
   process.exitCode=1;
 });

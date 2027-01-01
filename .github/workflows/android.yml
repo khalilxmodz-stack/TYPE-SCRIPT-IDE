@@ -34,6 +34,15 @@ jobs:
         working-directory: editor
         run: node ../scripts/test-editor-diagnostics.mjs
 
+      - name: Test TypeScript project compiler and multi-file builds
+        run: node scripts/test-project-compiler.mjs
+
+      - name: Test Node.js Inspector, breakpoints and resume
+        run: node scripts/test-node-debugger.mjs
+
+      - name: Test Git repository operations and safety
+        run: node scripts/test-git-worker.mjs
+
       - name: Test terminal history and command parsing
         run: node scripts/test-terminal.mjs
 
@@ -117,6 +126,8 @@ jobs:
           NODE
           node --check ../app/src/main/assets/node-runtime/bootstrap.cjs
           node --check ../app/src/main/assets/node-runtime/run-worker.cjs
+          node --check ../app/src/main/assets/node-runtime/git-worker.cjs
+          node --check ../app/src/main/assets/node-runtime/git-worker.cjs
           node --check src/diagnostics.js
 
       - name: Set up JDK 17
@@ -145,6 +156,8 @@ jobs:
           test -s app/src/main/jniLibs/arm64-v8a/libnode.so
           test -s app/src/main/cpp/node/include/node/node.h
           test -s app/src/main/assets/node-runtime/npm-bundle.zip
+          test -s app/src/main/assets/node-runtime/git-bundle.zip
+          test -s app/src/main/assets/node-runtime/git-worker.cjs
           test -s app/src/main/assets/node-runtime/bootstrap.cjs
           test -s app/src/main/assets/node-runtime/run-worker.cjs
           test -s app/src/main/assets/node-runtime/npm-worker.cjs
@@ -163,7 +176,7 @@ jobs:
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: ts-studio-v0.7.0-project-storage-apks
+          name: ts-studio-v0.8.0-git-source-control-apks
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
