@@ -123,7 +123,7 @@ async function status(dir) {
   const counts = { staged: 0, unstaged: 0, untracked: 0, deleted: 0, modified: 0 };
   for (const [file, head, workdir, stage] of rows) {
     if (head === workdir && head === stage) continue;
-    const isUntracked = head === 0 && workdir === 2;
+    const isUntracked = head === 0 && workdir === 2 && stage === 0;
     const isDeleted = workdir === 0;
     const isStaged = stage !== head;
     const isUnstaged = workdir !== stage;
@@ -161,7 +161,10 @@ async function unstageAll(dir) {
   let changed = 0;
   for (const [filepath, head, , stage] of rows) {
     if (head !== stage) {
-      await git.resetIndex({ fs, dir, filepath });
+      // A newly staged file has no HEAD version to reset to; removing it from
+      // the index leaves the working-tree file safely untracked.
+      if (head === 0) await git.remove({ fs, dir, filepath });
+      else await git.resetIndex({ fs, dir, filepath });
       changed += 1;
     }
   }
