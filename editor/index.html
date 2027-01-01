@@ -28,6 +28,7 @@
           <button id="debug-button" class="debug-button" disabled title="Debug current file with breakpoints">◆<span class="button-label"> Debug</span></button>
           <button id="stop-button" class="stop-button" hidden title="Stop running code">■<span class="button-label"> Stop</span></button>
           <button id="npm-button" class="icon-button npm-button" title="Manage npm packages">npm</button>
+          <button id="git-button" class="icon-button git-button" title="Git source control">Git</button>
           <button id="terminal-button" class="icon-button terminal-button" title="Open terminal" aria-label="Open terminal">&gt;_</button>
         </div>
       </header>
@@ -205,6 +206,92 @@
           <button id="cancel-project-actions-button" class="secondary-button full-button">Close</button>
         </section>
       </div>
+      <div id="git-overlay" class="modal-backdrop" aria-hidden="true">
+        <section class="settings-modal git-modal" role="dialog" aria-modal="true" aria-labelledby="git-title">
+          <div class="modal-header">
+            <div>
+              <span class="modal-eyebrow">SOURCE CONTROL</span>
+              <h2 id="git-title">Git</h2>
+              <p id="git-status-text">Git runs locally inside this project's workspace.</p>
+            </div>
+            <button id="git-close-button" class="modal-close" type="button" aria-label="Close Git panel">×</button>
+          </div>
+          <form id="git-form" class="git-form">
+            <label class="setting-field">
+              <span>Operation</span>
+              <select id="git-operation">
+                <option value="status">Status</option>
+                <option value="init">Initialize repository</option>
+                <option value="stage">Stage all changes</option>
+                <option value="unstage">Unstage all changes</option>
+                <option value="commit">Commit staged changes</option>
+                <option value="log">Commit history</option>
+                <option value="branches">List branches</option>
+                <option value="checkout">Checkout branch</option>
+                <option value="clone">Clone HTTPS repository</option>
+                <option value="remote_add">Add HTTPS remote</option>
+                <option value="remote_list">List remotes</option>
+                <option value="remote_remove">Remove remote</option>
+                <option value="fetch">Fetch</option>
+                <option value="pull">Pull (fast-forward only)</option>
+                <option value="push">Push</option>
+              </select>
+            </label>
+            <div class="git-grid">
+              <label class="setting-field">
+                <span>Repository folder</span>
+                <input id="git-directory" type="text" value="." autocomplete="off" spellcheck="false" />
+              </label>
+              <label class="setting-field">
+                <span>Clone destination folder</span>
+                <input id="git-folder" type="text" value="repository" autocomplete="off" spellcheck="false" />
+              </label>
+              <label class="setting-field git-wide">
+                <span>HTTPS repository URL</span>
+                <input id="git-url" type="url" placeholder="https://github.com/owner/repository.git" autocomplete="url" />
+              </label>
+              <label class="setting-field">
+                <span>Remote</span>
+                <input id="git-remote" type="text" value="origin" autocomplete="off" />
+              </label>
+              <label class="setting-field">
+                <span>Branch</span>
+                <input id="git-branch" type="text" placeholder="main" autocomplete="off" />
+              </label>
+              <label class="setting-check git-wide">
+                <input id="git-create-branch" type="checkbox" />
+                <span>Create branch before checkout</span>
+              </label>
+              <label class="setting-field git-wide">
+                <span>Commit message</span>
+                <input id="git-commit-message" type="text" placeholder="Describe your changes" maxlength="2000" />
+              </label>
+              <label class="setting-field">
+                <span>Author name</span>
+                <input id="git-author-name" type="text" maxlength="120" autocomplete="name" />
+              </label>
+              <label class="setting-field">
+                <span>Author email</span>
+                <input id="git-author-email" type="email" maxlength="254" autocomplete="email" />
+              </label>
+              <label class="setting-field">
+                <span>HTTPS username</span>
+                <input id="git-username" type="text" value="x-access-token" autocomplete="username" />
+              </label>
+              <label class="setting-field">
+                <span>Personal Access Token</span>
+                <input id="git-token" type="password" autocomplete="off" placeholder="Optional · only sent for this operation" />
+              </label>
+            </div>
+            <p class="git-note">Tokens are not saved in project files. HTTPS remotes only. SSH, submodules and Git LFS are not supported. Pull uses fast-forward only to avoid silently creating merge conflicts.</p>
+            <div class="modal-footer">
+              <button id="git-cancel-button" class="secondary-button" type="button">Close</button>
+              <button class="primary-button" type="submit">Run Git Operation</button>
+            </div>
+          </form>
+        </section>
+      </div>
+
     </div>
     <script type="module" src="./src/main.js"></script>
   </body>

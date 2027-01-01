@@ -24,7 +24,8 @@
     "@fontsource/space-mono": "^5.2.6",
     "@types/node": "24.19.5",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "@typescript/old": "npm:typescript@^6.0.2"
+    "@typescript/old": "npm:typescript@^6.0.2",
+    "isomorphic-git": "1.47.3"
   },
   "devDependencies": {
     "vite": "^6.1.0"

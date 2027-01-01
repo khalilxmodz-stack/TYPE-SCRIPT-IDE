@@ -161,6 +161,7 @@ class MainActivity : Activity() {
         if (!nodeEvents.isFile) return false
         var runActive = false
         var npmActive = false
+        var gitActive = false
         return try {
             nodeEvents.forEachLine(Charsets.UTF_8) { line ->
                 try {
@@ -169,11 +170,13 @@ class MainActivity : Activity() {
                         "run_finished" -> runActive = false
                         "npm_started" -> npmActive = true
                         "npm_finished" -> npmActive = false
+                        "git_started" -> gitActive = true
+                        "git_finished" -> gitActive = false
                     }
                 } catch (_: Exception) {
                 }
             }
-            runActive || npmActive
+            runActive || npmActive || gitActive
         } catch (_: Exception) {
             false
         }
@@ -292,6 +295,39 @@ server.listen(port, "0.0.0.0", () => {
         if (!npmCli.isFile) throw IllegalStateException("The bundled npm CLI is incomplete.")
     }
 
+    private fun installGitBundle(assets: android.content.res.AssetManager) {
+        val gitPackage = File(nodeHome, "git/node_modules/isomorphic-git/package.json")
+        if (gitPackage.isFile) return
+
+        val zipFile = File(nodeHome, "git-bundle.zip")
+        assets.open("node-runtime/git-bundle.zip").use { input ->
+            FileOutputStream(zipFile).use { output -> input.copyTo(output) }
+        }
+
+        val destinationRoot = File(nodeHome, "git").canonicalFile
+        destinationRoot.mkdirs()
+        ZipInputStream(FileInputStream(zipFile)).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                val destination = File(destinationRoot, entry.name).canonicalFile
+                if (destination.path != destinationRoot.path &&
+                    !destination.path.startsWith(destinationRoot.path + File.separator)
+                ) {
+                    throw SecurityException("Invalid Git bundle entry path.")
+                }
+                if (entry.isDirectory) {
+                    destination.mkdirs()
+                } else {
+                    destination.parentFile?.mkdirs()
+                    FileOutputStream(destination).use { output -> zip.copyTo(output) }
+                }
+                zip.closeEntry()
+            }
+        }
+        zipFile.delete()
+        if (!gitPackage.isFile) throw IllegalStateException("The bundled isomorphic-git runtime is incomplete.")
+    }
+
     private fun ensureNodeRuntimeStarted() {
         synchronized(NodeRuntimeState.lock) {
             if (NodeRuntimeState.started) return
@@ -310,7 +346,9 @@ server.listen(port, "0.0.0.0", () => {
                     copyRuntimeAsset(appContext.assets, "bootstrap.cjs", File(runtimeHome, "bootstrap.cjs"))
                     copyRuntimeAsset(appContext.assets, "run-worker.cjs", File(runtimeHome, "run-worker.cjs"))
                     copyRuntimeAsset(appContext.assets, "npm-worker.cjs", File(runtimeHome, "npm-worker.cjs"))
+                    copyRuntimeAsset(appContext.assets, "git-worker.cjs", File(runtimeHome, "git-worker.cjs"))
                     installNpmBundle(appContext.assets)
+                    installGitBundle(appContext.assets)
 
                     val temporaryPath = File(cachePath, "tmp").apply { mkdirs() }.absolutePath
                     val homePath = File(runtimeHome, "home").apply { mkdirs() }.absolutePath
@@ -453,6 +491,100 @@ server.listen(port, "0.0.0.0", () => {
                                 .put("action", "npm")
                                 .put("operation", operation)
                                 .put("packages", validatedPackages)
+                        )
+                    }
+                    "git" -> {
+                        val operation = request.optString("operation")
+                        val allowed = setOf(
+                            "init", "status", "stage", "unstage", "commit", "log", "branches",
+                            "checkout", "remote_add", "remote_list", "remote_remove", "clone",
+                            "fetch", "pull", "push"
+                        )
+                        if (operation !in allowed) {
+                            return JSONObject().put("ok", false).put("message", "Unsupported Git operation.").toString()
+                        }
+
+                        val directory = request.optString("directory", ".").ifBlank { "." }
+                        val folder = request.optString("folder", "repository").ifBlank { "repository" }
+                        fun safeRelative(value: String, allowDot: Boolean): Boolean {
+                            if (value == "." && allowDot) return true
+                            if (value.isBlank() || value.length > 512 || value.startsWith("/") ||
+                                value.contains('\\') || value.split("/").any {
+                                    it.isBlank() || it == "." || it == ".." ||
+                                        it.any { ch -> ch.code < 32 || ch.code == 127 }
+                                }
+                            ) return false
+                            return true
+                        }
+                        if (operation != "clone" && !safeRelative(directory, true)) {
+                            return JSONObject().put("ok", false).put("message", "Invalid repository folder path.").toString()
+                        }
+                        if (operation == "clone" && !safeRelative(folder, false)) {
+                            return JSONObject().put("ok", false).put("message", "Invalid clone destination folder.").toString()
+                        }
+
+                        val branch = request.optString("branch")
+                        if (branch.isNotBlank() &&
+                            (branch.length > 120 ||
+                                !branch.matches(Regex("[A-Za-z0-9][A-Za-z0-9._/-]*")) ||
+                                branch.contains("..") || branch.endsWith("/") || branch.endsWith(".") ||
+                                branch.contains("//") ||
+                                branch.split("/").any { it.startsWith(".") || it.endsWith(".lock") }
+                            )
+                        ) {
+                            return JSONObject().put("ok", false).put("message", "Invalid Git branch name.").toString()
+                        }
+
+                        val remote = request.optString("remote", "origin").ifBlank { "origin" }
+                        if (!remote.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}"))) {
+                            return JSONObject().put("ok", false).put("message", "Invalid Git remote name.").toString()
+                        }
+
+                        val url = request.optString("url")
+                        if (operation == "clone" || operation == "remote_add") {
+                            val uri = try { java.net.URI(url) } catch (_: Exception) { null }
+                            if (uri == null || uri.scheme != "https" || uri.host.isNullOrBlank() ||
+                                uri.userInfo != null || uri.rawQuery != null ||
+                                uri.rawFragment != null || (uri.port != -1 && uri.port != 443)
+                            ) {
+                                return JSONObject().put("ok", false)
+                                    .put("message", "Git remotes must be HTTPS URLs without embedded credentials.").toString()
+                            }
+                        }
+
+                        val token = request.optString("token")
+                        val username = request.optString("username", "x-access-token")
+                        if (token.length > 8192 || token.any { it == '\r' || it == '\n' || it.code == 0 } ||
+                            username.length > 256 || username.any { it == '\r' || it == '\n' || it.code == 0 }
+                        ) {
+                            return JSONObject().put("ok", false).put("message", "Invalid temporary Git credentials.").toString()
+                        }
+
+                        val message = request.optString("message")
+                        val authorName = request.optString("authorName")
+                        val authorEmail = request.optString("authorEmail")
+                        if (message.length > 2000 || message.contains('\u0000') ||
+                            authorName.length > 120 || authorName.any { it == '\r' || it == '\n' || it.code == 0 } ||
+                            authorEmail.length > 254 || authorEmail.any { it.isWhitespace() || it.code == 0 }
+                        ) {
+                            return JSONObject().put("ok", false).put("message", "Git commit details exceed safe limits.").toString()
+                        }
+
+                        enqueueNodeCommand(
+                            JSONObject()
+                                .put("action", "git")
+                                .put("operation", operation)
+                                .put("directory", directory)
+                                .put("folder", folder)
+                                .put("url", url)
+                                .put("remote", remote)
+                                .put("branch", branch)
+                                .put("createBranch", request.optBoolean("createBranch", false))
+                                .put("message", message)
+                                .put("authorName", authorName)
+                                .put("authorEmail", authorEmail)
+                                .put("username", username)
+                                .put("token", token)
                         )
                     }
                     else -> return JSONObject().put("ok", false).put("message", "Unknown Node.js command.").toString()

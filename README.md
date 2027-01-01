@@ -40,6 +40,15 @@ TS Studio is a lightweight Android IDE focused on TypeScript development. The ap
 - Project diagnostics include source file, line, column and TypeScript diagnostic code
 - Node.js resolves the workspace root through `realpath`, preventing false path-boundary errors from Android symlink paths
 
+### Git integration (0.8.0)
+
+- Bundled pure-JavaScript isomorphic-git runtime; Git operations run in a dedicated Node.js Worker.
+- Initialize repositories, inspect working-tree status, stage and unstage changes, commit, view history, list branches and checkout branches.
+- Add/list/remove HTTPS remotes; clone, fetch, fast-forward-only pull and push.
+- Personal Access Tokens are passed to a single operation and are not persisted in the project.
+- `node_modules/` is excluded from TS Studio's Git status/staging view.
+- SSH remotes, Git submodules and Git LFS are not supported in this mobile Git integration.
+
 ### Project transfer and backups (0.7.0)
 
 - Import a complete project folder or ZIP archive through Android Storage Access Framework (SAF)

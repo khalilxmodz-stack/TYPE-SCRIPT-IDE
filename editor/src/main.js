@@ -70,6 +70,12 @@ const debugStepOverButton = document.querySelector("#debug-step-over-button");
 const debugStepIntoButton = document.querySelector("#debug-step-into-button");
 const debugStepOutButton = document.querySelector("#debug-step-out-button");
 const debugEvaluateButton = document.querySelector("#debug-evaluate-button");
+const gitButton = document.querySelector("#git-button");
+const gitOverlay = document.querySelector("#git-overlay");
+const gitForm = document.querySelector("#git-form");
+const gitStatusText = document.querySelector("#git-status-text");
+const gitOperationSelect = document.querySelector("#git-operation");
+const gitTokenInput = document.querySelector("#git-token");
 const nodeBridge = window.NodeBridge;
 const statusMessage = document.querySelector("#status-message");
 const diagnosticsStatus = document.querySelector("#diagnostics-status");
@@ -977,6 +983,114 @@ function queueTerminalNpm(args) {
   sendNodeCommand({ action: "npm", operation, packages: args });
 }
 
+
+function openGitPanel() {
+  if (!gitOverlay) return;
+  gitOverlay.classList.add("visible");
+  gitOverlay.setAttribute("aria-hidden", "false");
+  if (gitStatusText) gitStatusText.textContent = "Git runs locally inside this project's workspace.";
+}
+function closeGitPanel() {
+  if (!gitOverlay) return;
+  gitOverlay.classList.remove("visible");
+  gitOverlay.setAttribute("aria-hidden", "true");
+}
+function displayGitResult(operation, result) {
+  if (operation === "status" || result?.status?.files) {
+    const status = result.status || result;
+    appendOutput("success", "Branch: " + (status.branch || "(unknown)"));
+    const counts = status.counts || {};
+    appendOutput("info", "Staged " + (counts.staged || 0) +
+      " · Unstaged " + (counts.unstaged || 0) +
+      " · Untracked " + (counts.untracked || 0) +
+      " · Deleted " + (counts.deleted || 0));
+    for (const file of (status.files || [])) {
+      appendOutput(file.staged ? "success" : "log",
+        (file.staged ? "● " : "○ ") + file.state + "  " + file.path);
+    }
+    if ((status.total || 0) > (status.files || []).length) {
+      appendOutput("info", "Showing " + status.files.length + " of " + status.total + " changed files.");
+    }
+  } else if (operation === "log" && Array.isArray(result)) {
+    if (!result.length) appendOutput("info", "No commits yet.");
+    for (const item of result) {
+      const date = item.timestamp ? new Date(item.timestamp * 1000).toLocaleString() : "";
+      appendOutput("success", String(item.oid || "").slice(0, 10) + "  " + (item.message || "").split("\n")[0]);
+      appendOutput("system", "  " + (item.author?.name || "Unknown") + (date ? " · " + date : ""));
+    }
+  } else if (operation === "branches") {
+    appendOutput("success", "Current branch: " + (result.current || "(detached HEAD)"));
+    for (const name of result.branches || []) {
+      appendOutput(name === result.current ? "success" : "log",
+        (name === result.current ? "* " : "  ") + name);
+    }
+  } else if (operation === "remote_list" && Array.isArray(result)) {
+    if (!result.length) appendOutput("info", "No remotes configured.");
+    for (const item of result) appendOutput("log", item.remote + "  " + item.url);
+  } else {
+    const summary = result?.message || result?.oid || JSON.stringify(result);
+    appendOutput("success", String(summary || "Git operation completed."));
+    if (result?.oid) appendOutput("system", "Commit: " + result.oid);
+    if (result?.directory) appendOutput("system", "Folder: " + result.directory);
+  }
+}
+
+function runGitOperation(event) {
+  event?.preventDefault?.();
+  if (nodeTaskActive) {
+    showToast("Stop the current Node.js, npm or Git task first.");
+    return;
+  }
+  const operation = String(gitOperationSelect?.value || "status");
+  const directory = document.querySelector("#git-directory").value.trim() || ".";
+  const folder = document.querySelector("#git-folder").value.trim() || "repository";
+  const command = {
+    action: "git",
+    operation,
+    directory,
+    folder,
+    url: document.querySelector("#git-url").value.trim(),
+    remote: document.querySelector("#git-remote").value.trim() || "origin",
+    branch: document.querySelector("#git-branch").value.trim(),
+    createBranch: document.querySelector("#git-create-branch").checked,
+    message: document.querySelector("#git-commit-message").value,
+    authorName: document.querySelector("#git-author-name").value.trim(),
+    authorEmail: document.querySelector("#git-author-email").value.trim(),
+    username: document.querySelector("#git-username").value.trim(),
+    token: gitTokenInput.value
+  };
+  if (["clone", "remote_add", "fetch", "pull", "push"].includes(operation) &&
+      !command.url && ["clone", "remote_add"].includes(operation)) {
+    showToast("Enter an HTTPS repository URL.");
+    return;
+  }
+  if (operation === "commit" && (!command.message.trim() || !command.authorName || !command.authorEmail)) {
+    showToast("Commit requires a message, author name and author email.");
+    return;
+  }
+  if (operation === "pull" && (!command.authorName || !command.authorEmail)) {
+    showToast("Pull needs author name and email for merge metadata.");
+    return;
+  }
+
+  openOutputPanel();
+  outputContent.replaceChildren();
+  outputLineCount = 0;
+  appendOutput("system", "Git " + operation + " queued · /" + directory);
+  setOutputStatus("Git " + operation);
+  closeGitPanel();
+  const sent = sendNodeCommand(command);
+  // Access tokens are intentionally one-shot and never retained in local storage or project config.
+  if (gitTokenInput) gitTokenInput.value = "";
+  if (!sent) setOutputStatus("Git request failed");
+}
+
+window.tsStudioGitMessage = (message, success) => {
+  if (gitStatusText) gitStatusText.textContent = String(message || "");
+  if (!success && gitOverlay?.classList.contains("visible")) gitStatusText.textContent = "Git operation failed. See the Terminal.";
+  showToast(String(message || (success ? "Git operation completed." : "Git operation failed.")));
+};
+
 function executeTerminalCommand(source) {
   let parts;
   try { parts = tokenizeTerminalCommand(source); }
@@ -997,6 +1111,7 @@ function executeTerminalCommand(source) {
           "  run [file] [args]    Run a Node.js project file\n" +
           "  stop                 Stop the running program\n" +
           "  npm <operation>      install, uninstall, list, run, start\n" +
+          "  git status | init    Check or initialize the project Git repository\n" +
           "  clear                Clear terminal output\n" +
           "While a program is running, input is sent to process.stdin.\n" +
           "Use :stop, :clear or :help to control the terminal during execution.\n" +
@@ -1043,6 +1158,11 @@ function executeTerminalCommand(source) {
         break;
       case "npm":
         queueTerminalNpm(parts);
+        break;
+      case "git":
+        if (parts[0] === "status") sendNodeCommand({ action: "git", operation: "status" });
+        else if (parts[0] === "init") sendNodeCommand({ action: "git", operation: "init" });
+        else showTerminalError("Use the Git panel for stage, commit, branch and remote operations.");
         break;
       case "background":
         toggleBackgroundMode(parts[0] !== "off");
@@ -1495,6 +1615,40 @@ function handleNodeEvent(event) {
         event.code === 0 ? "success" : "error",
         "npm finished with exit code " + event.code + "."
       );
+      syncRunAvailability();
+      break;
+
+    case "git_started":
+      nodeTaskActive = true;
+      setOutputStatus("Git " + (event.operation || "operation"));
+      appendOutput("system", "Git " + (event.operation || "operation") + " started.");
+      syncRunAvailability();
+      break;
+
+    case "git_output":
+      appendOutput(event.level || "info", event.text || "");
+      break;
+
+    case "git_result":
+      displayGitResult(event.operation || "", event.result || {});
+      if (event.operation === "clone") {
+        renderTree();
+        const clonedPath = event.result?.directory;
+        if (clonedPath) {
+          expandedFolders.add(clonedPath);
+          selectedEntryPath = clonedPath;
+          selectedEntryIsDirectory = true;
+          renderTree();
+        }
+      }
+      break;
+
+    case "git_finished":
+      nodeTaskActive = false;
+      setOutputStatus(event.code === 0 ? "Git completed" : (event.code === 130 ? "Git stopped" : "Git failed"));
+      appendOutput(event.code === 0 ? "success" : "error",
+        "Git " + (event.operation || "operation") + " finished with exit code " + event.code + ".");
+      if (event.code === 0 && gitStatusText) gitStatusText.textContent = "Last Git operation: " + (event.operation || "completed");
       syncRunAvailability();
       break;
 
@@ -2172,6 +2326,13 @@ debugStepOverButton.addEventListener("click", () => runDebugAction("Debugger.ste
 debugStepIntoButton.addEventListener("click", () => runDebugAction("Debugger.stepInto"));
 debugStepOutButton.addEventListener("click", () => runDebugAction("Debugger.stepOut"));
 debugEvaluateButton.addEventListener("click", evaluateDebuggerExpression);
+gitButton.addEventListener("click", openGitPanel);
+document.querySelector("#git-close-button").addEventListener("click", closeGitPanel);
+document.querySelector("#git-cancel-button").addEventListener("click", closeGitPanel);
+gitOverlay.addEventListener("click", (event) => {
+  if (event.target === gitOverlay) closeGitPanel();
+});
+gitForm.addEventListener("submit", runGitOperation);
 document.querySelector("#npm-button").addEventListener("click", manageNpmPackages);
 terminalButton.addEventListener("click", openTerminal);
 stdinForm.addEventListener("submit", sendStdin);
@@ -2235,6 +2396,7 @@ window.addEventListener("keydown", (event) => {
     closeSettings();
     closeEntryMenu();
     closeProjectActions();
+    closeGitPanel();
   }
 });
 
