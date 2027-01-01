@@ -280,6 +280,15 @@ export function createProjectCompiler({ bridge, getOpenTabs = () => [], onProgre
         configDiagnostics.push(...(parsed.errors || []));
         rootNames = parsed.fileNames;
         options = { ...defaultOptions, ...parsed.options };
+        if (parsed.options.moduleResolution === undefined && parsed.options.module !== undefined) {
+          if (parsed.options.module === ts.ModuleKind.Node16) {
+            options.moduleResolution = ts.ModuleResolutionKind.Node16;
+          } else if (parsed.options.module === ts.ModuleKind.NodeNext) {
+            options.moduleResolution = ts.ModuleResolutionKind.NodeNext;
+          } else {
+            options.moduleResolution = ts.ModuleResolutionKind.Node10;
+          }
+        }
         projectReferences = parsed.projectReferences;
         if (!options.rootDir) options.rootDir = PROJECT_ROOT;
         if (!options.outDir && options.noEmit !== true) options.outDir = PROJECT_ROOT + "/dist";
