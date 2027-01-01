@@ -1,6 +1,7 @@
 import "./styles.css";
 import { lintGutter, linter } from "@codemirror/lint";
 import { createWorkspaceDiagnostics } from "./diagnostics.js";
+import { createProjectCompiler } from "./project-compiler.js";
 import { createCommandHistory, tokenizeTerminalCommand } from "./terminal.js";
 
 import "@fontsource/jetbrains-mono/400.css";
@@ -82,6 +83,15 @@ const workspaceLinter = createWorkspaceDiagnostics({
     diagnosticsStatus.textContent = errors + " errors · " + warnings + " warnings";
     diagnosticsStatus.classList.toggle("has-errors", errors > 0);
     diagnosticsStatus.classList.toggle("has-warnings", warnings > 0);
+  }
+});
+
+const projectCompiler = createProjectCompiler({
+  bridge,
+  getOpenTabs: () => openTabs,
+  onProgress: ({ phase, files }) => {
+    if (phase === "create-program") setOutputStatus("Checking " + files + " files");
+    else if (phase === "emit") setOutputStatus("Emitting JavaScript");
   }
 });
 
@@ -1199,6 +1209,102 @@ function startNodePolling() {
   nodePollTimer = window.setInterval(pollNodeEvents, 350);
 }
 
+
+function goToDefinition() {
+  if (!editorView || !activePath) return;
+  const position = editorView.state.selection.main.head;
+  const target = workspaceLinter.definition(editorView, position);
+  if (!target) {
+    showToast("No project definition found at the current position.");
+    return;
+  }
+  if (target.path !== activePath) openFile(target.path);
+  const length = editorView.state.doc.length;
+  const from = Math.max(0, Math.min(length, target.from));
+  const to = Math.max(from, Math.min(length, target.to));
+  editorView.dispatch({
+    selection: { anchor: from, head: to },
+    effects: EditorView.scrollIntoView(from, { y: "center" })
+  });
+  editorView.focus();
+}
+
+function findSymbolReferences() {
+  if (!editorView || !activePath) return;
+  const position = editorView.state.selection.main.head;
+  const references = workspaceLinter.references(editorView, position);
+  openOutputPanel();
+  outputContent.replaceChildren();
+  outputLineCount = 0;
+  appendOutput("system", "References: " + references.length);
+  for (const item of references) {
+    appendOutput(item.isDefinition ? "success" : "log",
+      item.path + ":" + item.line + ":" + item.column +
+      (item.isDefinition ? " · definition" : ""));
+  }
+  if (!references.length) appendOutput("info", "No project references found.");
+  setOutputStatus(references.length + " reference(s)");
+}
+
+function runProjectCompilation(emit) {
+  if (!bridge || !editorView) return;
+  if (nodeTaskActive) {
+    showToast("Stop the running Node.js or npm task before building the project.");
+    return;
+  }
+  for (const tab of openTabs) {
+    if (tab.dirty && !saveTab(tab, true)) {
+      showToast("Unable to save " + tab.path + ". Project compilation was cancelled.");
+      return;
+    }
+  }
+  renderTabs();
+  renderTree();
+  openOutputPanel();
+  outputContent.replaceChildren();
+  outputLineCount = 0;
+  appendOutput("system", (emit ? "TypeScript build" : "Project type check") +
+    " started · TypeScript " + projectCompiler.getCompilerVersion());
+  setOutputStatus("Compiling");
+  statusMessage.textContent = emit ? "Building project..." : "Checking project...";
+  window.setTimeout(() => {
+    try {
+      const result = projectCompiler.compile({ emit });
+      for (const item of result.diagnostics) {
+        appendOutput(item.severity,
+          item.file + ":" + item.line + ":" + item.column + " · TS" +
+          item.code + ": " + item.message);
+      }
+      if (result.writeError) appendOutput("error", result.writeError);
+      if (result.written.length) {
+        appendOutput("success", "Generated " + result.written.length + " file(s) in dist/.");
+        for (const file of result.written) appendOutput("log", "  " + file);
+      }
+      const summary = result.errors + " error(s), " + result.warnings +
+        " warning(s) · " + result.files + " source file(s)";
+      appendOutput(result.ok ? "success" : "error",
+        (emit ? "Build" : "Project check") +
+        (result.ok ? " succeeded" : " failed") + " · " + summary);
+      setOutputStatus(result.ok ? (emit ? "Build succeeded" : "No project errors") : "Problems found");
+      statusMessage.textContent = result.ok ? (emit ? "Build succeeded" : "Project checked") : "Project errors";
+      diagnosticsStatus.textContent = result.errors + " errors · " + result.warnings + " warnings";
+      diagnosticsStatus.classList.toggle("has-errors", result.errors > 0);
+      diagnosticsStatus.classList.toggle("has-warnings", result.warnings > 0);
+      if (emit && result.ok && result.written.length) showToast("TypeScript build completed. Output is in dist/.");
+      else if (result.ok) showToast("Project check completed.");
+      else showToast("Project compilation found errors. See the terminal.");
+    } catch (error) {
+      const message = error && error.message ? error.message : String(error);
+      appendOutput("error", message);
+      setOutputStatus("Compiler failed");
+      statusMessage.textContent = "Compiler failed";
+      showToast("Project compiler failed. See the terminal.");
+    }
+  }, 30);
+}
+function checkProject() { runProjectCompilation(false); }
+function buildProject() { runProjectCompilation(true); }
+
 function runActiveFile() {
   const tab = activeTab();
   if (!tab || !editorView) {
@@ -1714,6 +1820,8 @@ entryMenuOverlay.addEventListener("click", (event) => {
 
 runButton.addEventListener("click", runActiveFile);
 stopButton.addEventListener("click", stopExecution);
+document.querySelector("#check-project-button").addEventListener("click", checkProject);
+document.querySelector("#build-project-button").addEventListener("click", buildProject);
 document.querySelector("#npm-button").addEventListener("click", manageNpmPackages);
 terminalButton.addEventListener("click", openTerminal);
 stdinForm.addEventListener("submit", sendStdin);
@@ -1748,6 +1856,21 @@ window.addEventListener("keydown", (event) => {
     closeTab(activePath);
   }
 
+  if (event.key === "F12" && event.shiftKey) {
+    event.preventDefault();
+    findSymbolReferences();
+  } else if (event.key === "F12") {
+    event.preventDefault();
+    goToDefinition();
+  }
+  if (event.key === "F6") {
+    event.preventDefault();
+    checkProject();
+  }
+  if (event.key === "F7") {
+    event.preventDefault();
+    buildProject();
+  }
   if (event.key === "F5") {
     event.preventDefault();
     runActiveFile();

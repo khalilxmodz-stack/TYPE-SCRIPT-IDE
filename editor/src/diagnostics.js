@@ -414,5 +414,60 @@ export function createWorkspaceDiagnostics({ bridge, getOpenTabs, getActivePath,
     }
   };
 
+
+  function projectLocation(fileName) {
+    const relative = relativeName(fileName);
+    if (!relative || relative.split("/").includes("..")) return null;
+    return relative;
+  }
+
+  lint.definition = (view, position) => {
+    try {
+      const current = syncDocument(view.state);
+      if (!current) return null;
+      const definitions = service.getDefinitionAtPosition(current.fileName, position) ||
+        service.getTypeDefinitionAtPosition(current.fileName, position) || [];
+      for (const item of definitions) {
+        const path = projectLocation(item.fileName);
+        if (!path) continue;
+        return {
+          path,
+          from: item.textSpan.start,
+          to: item.textSpan.start + item.textSpan.length
+        };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
+
+  lint.references = (view, position) => {
+    try {
+      const current = syncDocument(view.state);
+      if (!current) return [];
+      const references = service.getReferencesAtPosition(current.fileName, position) || [];
+      return references.map((item) => {
+        const path = projectLocation(item.fileName);
+        if (!path) return null;
+        const content = loadText(item.fileName) || "";
+        const start = item.textSpan.start;
+        const before = content.slice(0, start);
+        const line = (before.match(/\n/g) || []).length + 1;
+        const lastLine = before.lastIndexOf("\n");
+        return {
+          path,
+          line,
+          column: start - lastLine,
+          from: start,
+          to: start + item.textSpan.length,
+          isDefinition: !!item.isDefinition
+        };
+      }).filter(Boolean);
+    } catch {
+      return [];
+    }
+  };
+
   return lint;
 }

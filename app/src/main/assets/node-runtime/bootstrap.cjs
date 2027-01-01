@@ -2,7 +2,7 @@
 const fs=require("node:fs"),path=require("node:path");
 const {Worker}=require("node:worker_threads");
 const [rootArg,ipcArg,npmArg,statusArg]=process.argv.slice(2);
-const root=path.resolve(rootArg||process.cwd()),ipc=path.resolve(ipcArg||root);
+const root=fs.realpathSync(path.resolve(rootArg||process.cwd())),ipc=path.resolve(ipcArg||root);
 const npmCli=path.resolve(npmArg||""),statusFile=path.resolve(statusArg||path.join(ipc,"runtime-status.json"));
 const commands=path.join(ipc,"commands"),events=path.join(ipc,"events.ndjson");
 const runWorker=path.join(__dirname,"run-worker.cjs"),npmWorker=path.join(__dirname,"npm-worker.cjs");

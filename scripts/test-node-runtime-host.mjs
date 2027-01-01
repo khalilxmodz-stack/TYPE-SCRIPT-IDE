@@ -9,6 +9,7 @@ const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url))
 const bootstrapPath = path.join(repositoryRoot, "app/src/main/assets/node-runtime/bootstrap.cjs");
 const temporaryRoot = await fs.mkdtemp(path.join(os.tmpdir(), "ts-studio-node-test-"));
 const workspace = path.join(temporaryRoot, "workspace");
+const workspaceAlias = path.join(temporaryRoot, "workspace-alias");
 const ipc = path.join(temporaryRoot, "ipc");
 const commands = path.join(ipc, "commands");
 const eventsFile = path.join(ipc, "events.ndjson");
@@ -16,6 +17,7 @@ const statusFile = path.join(ipc, "status.json");
 const npmCli = path.join(temporaryRoot, "npm-cli-placeholder.js");
 
 await fs.mkdir(workspace, { recursive: true });
+await fs.symlink(workspace, workspaceAlias, "dir");
 await fs.mkdir(commands, { recursive: true });
 await fs.writeFile(eventsFile, "");
 await fs.writeFile(npmCli, "// placeholder: npm run is handled by the Node bootstrap\n");
@@ -49,7 +51,7 @@ await fs.writeFile(path.join(workspace, "hello.js"), [
 
 const child = spawn(process.execPath, [
   bootstrapPath,
-  workspace,
+  workspaceAlias,
   ipc,
   npmCli,
   statusFile

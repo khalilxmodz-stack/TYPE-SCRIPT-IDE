@@ -34,6 +34,9 @@ jobs:
         working-directory: editor
         run: node ../scripts/test-editor-diagnostics.mjs
 
+      - name: Test TypeScript project compiler and multi-file builds
+        run: node scripts/test-project-compiler.mjs
+
       - name: Test terminal history and command parsing
         run: node scripts/test-terminal.mjs
 

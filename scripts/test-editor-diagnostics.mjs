@@ -131,4 +131,20 @@ assert.ok(
     (completionE?.options?.map((item) => item.label).slice(0, 30).join(", ") || "no completions")
 );
 
-console.log("PASS: official Node.js 24 types resolve, diagnostics report errors/warnings, and IntelliSense suggests HTTP methods.");
+source = [
+  "export function greet(name: string): string { return name; }",
+  'const message = greet("TS Studio");',
+  "console.log(message);",
+  ""
+].join("\n");
+tabs[0].content = source;
+const navigationState = { doc: { toString: () => source } };
+lint({ state: navigationState });
+const usagePosition = source.indexOf("greet(", source.indexOf("export") + 10);
+const definition = lint.definition({ state: navigationState }, usagePosition);
+assert.equal(definition?.path, "main.ts", "Go to Definition should resolve local project symbols.");
+assert.equal(definition?.from, source.indexOf("greet"), "Definition should point to the declaration.");
+const references = lint.references({ state: navigationState }, usagePosition);
+assert.ok(references.length >= 2, "Find References should include declaration and call sites.");
+
+console.log("PASS: Node.js types, diagnostics, IntelliSense, Go to Definition and Find References.");
